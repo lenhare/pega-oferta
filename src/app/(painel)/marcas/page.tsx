@@ -2,6 +2,12 @@
 
 import { useCallback, useEffect, useState } from "react";
 import { ShopeeApiCard } from "@/components/shopee-api-card";
+import {
+  AliExpressApiCard,
+  AmazonCookieCard,
+  MercadoLivreCookieCard,
+  PlaywrightCard,
+} from "@/components/afiliado-integracao-cards";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
 import { IdentidadeMarcaCard } from "@/components/identidade-marca";
@@ -280,7 +286,7 @@ export default function MarcasPage() {
       const res = await fetch("/api/parser", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ texto: urlTeste.trim() }),
+        body: JSON.stringify({ texto: urlTeste.trim(), marca_id: selecionada?.id }),
       });
       const data = (await res.json()) as {
         parseada?: { url_afiliado: string; loja: string; convertido: boolean };
@@ -553,6 +559,8 @@ export default function MarcasPage() {
         )}
       </section>
 
+      <PlaywrightCard marcaId={selecionada?.id} marcaNome={selecionada?.nome} />
+
       {/* Gaveta: Editar tag da loja selecionada (ou todas) */}
       <Gaveta
         aberta={gavetaEditar}
@@ -634,6 +642,7 @@ export default function MarcasPage() {
                   placeholder="ex: meucanal-20"
                   className="campo font-mono"
                 />
+                <AmazonCookieCard marcaId={selecionada.id} amazonTag={selecionada.amazon_tag} />
               </div>
             )}
             {(lojaFocada === "todas" || lojaFocada === "mercadolivre") && (
@@ -649,6 +658,7 @@ export default function MarcasPage() {
                   placeholder="seuusuario:12345678 (ou cole o link do ML)"
                   className="campo font-mono"
                 />
+                <MercadoLivreCookieCard marcaId={selecionada.id} mlTag={selecionada.mercadolivre_tag} />
               </div>
             )}
             {(lojaFocada === "todas" || lojaFocada === "shopee") && (
@@ -662,7 +672,7 @@ export default function MarcasPage() {
                   placeholder="ex: 18392010293"
                   className="campo font-mono"
                 />
-                <ShopeeApiCard />
+                <ShopeeApiCard marcaId={selecionada.id} />
               </div>
             )}
             {(lojaFocada === "todas" || lojaFocada === "aliexpress") && (
@@ -676,6 +686,7 @@ export default function MarcasPage() {
                   placeholder="ex: _Dm9x1A"
                   className="campo font-mono"
                 />
+                <AliExpressApiCard marcaId={selecionada.id} />
               </div>
             )}
             {(lojaFocada === "todas" || lojaFocada === "awin") && (

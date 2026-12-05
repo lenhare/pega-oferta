@@ -615,8 +615,8 @@ export default function OfertasPage() {
               disabled={carregandoParse || !textoCola.trim()}
               className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[10px] border border-linha-forte bg-superficie px-3 text-xs font-semibold text-tinta hover:border-fogo disabled:opacity-50"
             >
-              <Sparkles className="h-3.5 w-3.5 text-fogo" />
-              <span>Testar e puxar foto</span>
+              <Sparkles className={`h-3.5 w-3.5 text-fogo ${carregandoParse ? "animate-spin" : ""}`} />
+              <span>{carregandoParse ? "Buscando dados..." : "Testar e puxar foto"}</span>
             </button>
             <button
               type="button"
@@ -625,7 +625,7 @@ export default function OfertasPage() {
               className="inline-flex h-10 flex-1 items-center justify-center gap-1.5 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
             >
               <Check className="h-3.5 w-3.5" />
-              <span>Salvar oferta</span>
+              <span>{carregandoParse ? "Processando..." : "Salvar oferta"}</span>
             </button>
           </div>
 
@@ -646,7 +646,8 @@ export default function OfertasPage() {
                 <img
                   src={preview.imagem_url}
                   alt={preview.titulo}
-                  className="mb-3 aspect-[16/10] w-full rounded-[10px] border border-linha object-cover"
+                  referrerPolicy="no-referrer"
+                  className="mb-3 aspect-[16/10] w-full rounded-[10px] border border-linha bg-white object-contain"
                 />
               )}
               <pre className="whitespace-pre-wrap font-mono text-xs leading-relaxed text-tinta">
@@ -657,7 +658,12 @@ export default function OfertasPage() {
                 <span className={`selo ${preview.convertido ? "selo-ok" : "selo-alerta"}`}>
                   {preview.convertido ? "Tag aplicada" : "Sem tag nesta loja"}
                 </span>
-                {preview.imagem_url && <span className="selo selo-ok">Foto capturada</span>}
+                {preview.imagem_url ? (
+                  <span className="selo selo-ok">Foto capturada</span>
+                ) : (
+                  <span className="selo selo-alerta">Foto não encontrada</span>
+                )}
+                {preview.preco > 0 && <span className="selo selo-ok">{brl(preview.preco)}</span>}
               </div>
             </div>
           )}

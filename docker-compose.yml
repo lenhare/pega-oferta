@@ -1,11 +1,50 @@
 services:
   pega-oferta:
-    build: .
+    build:
+      context: .
+      args:
+        NEXT_PUBLIC_APP_URL: https://promo.descontoverso.com.br
     ports:
       # So esta maquina acessa. Para publicar, use um proxy com HTTPS (Caddy/Nginx) na frente.
       - "127.0.0.1:3000:3000"
     volumes:
       - ./dados:/app/dados
     environment:
-      - NEXT_PUBLIC_APP_URL=http://localhost:3000
+      - NEXT_PUBLIC_APP_URL=https://promo.descontoverso.com.br
+      # "pega-oferta" precisa estar liberado para o container do WhatsApp chamar o painel (espelho)
+      - PEGA_HOSTS_PERMITIDOS=pega-oferta,promo.descontoverso.com.br
+      - WHATSAPP_URL=http://whatsapp:4320
+      - PEGA_DADOS_DIR=/app/dados
+      - PEGA_FUSO=America/Sao_Paulo
+      # Opcional: URL WebSocket do servico Playwright/Browserless para auto-cura e keep-alive de cookies
+      # Quando subir com "--profile playwright", use ws://playwright:3000 (ou configure direto na tela Afiliados)
+      - PLAYWRIGHT_DRIVER_URL=${PLAYWRIGHT_DRIVER_URL:-}
+    depends_on:
+      - whatsapp
+    restart: unless-stopped
+
+  whatsapp:
+    build: ./servicos/whatsapp
+    volumes:
+      # Compartilha dados/segredo-interno com o painel automaticamente
+      - ./dados:/app/dados
+      # Persiste sessoes do QR Code e grupos espelhados entre rebuilds
+      - ./dados-whatsapp:/dados-wa
+    environment:
+      - WHATSAPP_HOST=0.0.0.0
+      - WHATSAPP_PORT=4320
+      - APP_URL=http://pega-oferta:3000
+      - PEGA_DADOS_DIR=/app/dados
+    restart: unless-stopped
+
+  # Opcional: suba com `docker compose --profile playwright up -d` e defina PLAYWRIGHT_DRIVER_URL=ws://playwright:3000
+  playwright:
+    image: ghcr.io/browserless/chromium:latest
+    profiles:
+      - playwright
+    shm_size: "1gb"
+    environment:
+      - CONCURRENT=2
+      - QUEUED=5
+      - TIMEOUT=60000
     restart: unless-stopped

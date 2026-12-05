@@ -1,0 +1,128 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+import {
+  ehTituloGenericoOuBloqueado,
+  ehUrlBloqueio,
+  extrairItemIdShopee,
+  extrairMetadadosDeHtml,
+  extrairTituloDoSlugUrl,
+  parseNumeroPreco,
+} from "../src/lib/scraper-html.ts";
+
+test("extrairMetadadosDeHtml extrai foto hiRes, titulo e precos da Amazon", () => {
+  const html = `
+    <html>
+      <head>
+        <title>Amazon.com.br : Echo Dot 5a geracao</title>
+      </head>
+      <body>
+        <span id="productTitle">   Echo Dot Smart speaker com Alexa &amp; Bluetooth   </span>
+        <script>
+          var data = {"hiRes":"https://m.media-amazon.com/images/I/61evEYmxBZL._AC_SL1000_.jpg"};
+        </script>
+        <div class="priceToPay">
+          <span class="a-price-whole">579</span>
+          <span class="a-price-fraction">90</span>
+        </div>
+        <div class="basisPrice">
+          <span class="a-offscreen">R$ 649,00</span>
+        </div>
+      </body>
+    </html>
+  `;
+  const m = extrairMetadadosDeHtml(html, "https://www.amazon.com.br/dp/B09B8VGCR8");
+  assert.equal(m.imagemUrl, "https://m.media-amazon.com/images/I/61evEYmxBZL._AC_SL1000_.jpg");
+  assert.equal(m.tituloPagina, "Echo Dot Smart speaker com Alexa & Bluetooth");
+  assert.equal(m.precoAtual, 579.9);
+  assert.equal(m.precoAntigo, 649);
+});
+
+test("extrairMetadadosDeHtml extrai foto, titulo e precos do Mercado Livre", () => {
+  const html = `
+    <html>
+      <head>
+        <meta property="og:image" content="https://http2.mlstatic.com/D_NQ_NP_678247-MLA99491753898_112025-O.webp" />
+        <meta property="og:title" content="Celular Samsung A07 128GB Preto - R$ 799" />
+        <meta itemprop="price" content="719.10" />
+      </head>
+      <body>
+        <h1 class="ui-pdp-title">Celular Smartphone Samsung A07 4G 128GB Preto</h1>
+        <s class="andes-money-amount andes-money-amount--previous">
+          <span class="andes-money-amount__fraction">1.049</span>
+        </s>
+      </body>
+    </html>
+  `;
+  const m = extrairMetadadosDeHtml(html, "https://www.mercadolivre.com.br/celular-samsung-a07/p/MLB55034955");
+  assert.equal(m.imagemUrl, "https://http2.mlstatic.com/D_NQ_NP_678247-MLA99491753898_112025-O.webp");
+  assert.equal(m.tituloPagina, "Celular Smartphone Samsung A07 4G 128GB Preto");
+  assert.equal(m.precoAtual, 719.1);
+  assert.equal(m.precoAntigo, 1049);
+});
+
+test("extrairMetadadosDeHtml ignora titulos genericos de bloqueio/verificacao", () => {
+  const htmlML = `<html><head><title>Mercado Libre</title></head><body></body></html>`;
+  const mML = extrairMetadadosDeHtml(htmlML, "https://www.mercadolivre.com.br/gz/account-verification");
+  assert.equal(mML.tituloPagina, "");
+  assert.equal(mML.imagemUrl, "");
+  assert.equal(mML.precoAtual, 0);
+
+  assert.equal(ehTituloGenericoOuBloqueado("Mercado Libre"), true);
+  assert.equal(ehTituloGenericoOuBloqueado("Segurança — Mercado Livre"), true);
+  assert.equal(ehTituloGenericoOuBloqueado("Shopee Brasil | Ofertas incríveis. Melhores preços do mercado"), true);
+  assert.equal(ehTituloGenericoOuBloqueado("Fone JBL Tune 520BT"), false);
+
+  assert.equal(ehUrlBloqueio("https://www.mercadolivre.com.br/gz/account-verification?go=abc"), true);
+  assert.equal(ehUrlBloqueio("https://www.mercadolivre.com.br/p/MLB55034955"), false);
+});
+
+test("extrairMetadadosDeHtml suporta JSON-LD e Open Graph em lojas genericas", () => {
+  const html = `
+    <html>
+      <head>
+        <script type="application/ld+json">
+          {
+            "@context": "https://schema.org",
+            "@type": "Product",
+            "name": "Air Fryer Mondial 4L Preta",
+            "image": ["https://cdn.loja.com.br/airfryer.jpg"],
+            "offers": { "@type": "Offer", "price": "249.90", "highPrice": "399.90" }
+          }
+        </script>
+      </head>
+      <body></body>
+    </html>
+  `;
+  const m = extrairMetadadosDeHtml(html, "https://www.loja.com.br/air-fryer");
+  assert.equal(m.tituloPagina, "Air Fryer Mondial 4L Preta");
+  assert.equal(m.imagemUrl, "https://cdn.loja.com.br/airfryer.jpg");
+  assert.equal(m.precoAtual, 249.9);
+  assert.equal(m.precoAntigo, 399.9);
+});
+
+test("extrairItemIdShopee reconhece todos os formatos de URL da Shopee", () => {
+  assert.deepEqual(
+    extrairItemIdShopee("https://shopee.com.br/Parafusadeira-i.728389176.58217601055"),
+    { shopId: "728389176", itemId: "58217601055" }
+  );
+  assert.deepEqual(
+    extrairItemIdShopee("https://shopee.com.br/product/728389176/58217601055"),
+    { shopId: "728389176", itemId: "58217601055" }
+  );
+  assert.deepEqual(
+    extrairItemIdShopee("https://shopee.com.br/opaanlp/728389176/58217601055?utm_source=an_123"),
+    { shopId: "728389176", itemId: "58217601055" }
+  );
+});
+
+test("extrairTituloDoSlugUrl e parseNumeroPreco funcionam corretamente", () => {
+  assert.equal(
+    extrairTituloDoSlugUrl(
+      "https://www.mercadolivre.com.br/celular-smartphone-samsung-a07-4g/p/MLB55034955"
+    ),
+    "Celular smartphone samsung a07 4g"
+  );
+  assert.equal(parseNumeroPreco("1.299,90"), 1299.9);
+  assert.equal(parseNumeroPreco("1.049"), 1049);
+  assert.equal(parseNumeroPreco("719.10"), 719.1);
+});

@@ -3,8 +3,8 @@
 import { useEffect, useState } from "react";
 import { Check, KeyRound, Loader2 } from "lucide-react";
 
-/** AppID + Secret da Shopee Affiliate Open API: gera o link curto oficial que credita a venda. */
-export function ShopeeApiCard() {
+/** AppID + Secret da Shopee Affiliate Open API (por marca): gera o link curto oficial que credita a venda. */
+export function ShopeeApiCard({ marcaId }: { marcaId?: string }) {
   const [appId, setAppId] = useState("");
   const [secret, setSecret] = useState("");
   const [configurado, setConfigurado] = useState(false);
@@ -12,14 +12,16 @@ export function ShopeeApiCard() {
   const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
 
   useEffect(() => {
-    fetch("/api/afiliados/shopee")
+    setMsg(null);
+    const qs = marcaId ? `?marca_id=${encodeURIComponent(marcaId)}` : "";
+    fetch(`/api/afiliados/shopee${qs}`)
       .then((r) => r.json())
       .then((d: { configurado?: boolean; app_id?: string }) => {
         setConfigurado(Boolean(d.configurado));
         setAppId(d.app_id || "");
       })
       .catch(() => {});
-  }, []);
+  }, [marcaId]);
 
   async function salvar() {
     setSalvando(true);
@@ -28,7 +30,7 @@ export function ShopeeApiCard() {
       const r = await fetch("/api/afiliados/shopee", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ app_id: appId, secret }),
+        body: JSON.stringify({ marca_id: marcaId, app_id: appId, secret }),
       });
       const d = (await r.json()) as {
         configurado?: boolean;

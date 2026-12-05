@@ -1,9 +1,16 @@
 import crypto from "node:crypto";
-import { getDb } from "./db";
 import type { LojaDetectada } from "./afiliado";
+import {
+  aliexpressApiAtiva,
+  amazonCookieAtivo,
+  gravarCfgMarca,
+  lerCfgMarca,
+  mercadoLivreCookieAtivo,
+} from "./afiliado-config";
+import { encurtarAliExpress, encurtarAmazonSiteStripe, encurtarMercadoLivre } from "./afiliado-apis";
 
 /**
- * Shopee Affiliate Open API (Brasil).
+ * Shopee Affiliate Open API (Brasil) — suporta credenciais por marca (com fallback global).
  * O link que credita com seguranca e o link curto (s.shopee.com.br/...) gerado pela
  * API oficial. Sem AppID/Secret o sistema cai no utm_source=an_<id>.
  * Credenciais: https://affiliate.shopee.com.br → Open API.
@@ -11,37 +18,28 @@ import type { LojaDetectada } from "./afiliado";
 const ENDPOINT = "https://open-api.affiliate.shopee.com.br/graphql";
 const cache = new Map<string, string>();
 
-function lerCfg(chave: string): string {
-  const row = getDb().prepare("SELECT valor FROM configuracoes WHERE chave = ?").get(chave) as
-    | { valor: string }
-    | undefined;
-  return (row?.valor || "").trim();
-}
-
-function gravarCfg(chave: string, valor: string) {
-  getDb()
-    .prepare(
-      "INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"
-    )
-    .run(chave, valor);
-}
-
-export function credenciaisShopee(): { appId: string; secret: string } | null {
-  const appId = lerCfg("shopee_api_app_id");
-  const secret = lerCfg("shopee_api_secret");
+export function credenciaisShopee(marcaId?: string | null): { appId: string; secret: string } | null {
+  const appId = lerCfgMarca("shopee_api_app_id", marcaId, true);
+  const secret = lerCfgMarca("shopee_api_secret", marcaId, true);
   return appId && secret ? { appId, secret } : null;
 }
 
 /** O que a tela pode ver: nunca devolve a Secret. */
-export function statusShopeeApi(): { configurado: boolean; app_id: string } {
-  return { configurado: Boolean(credenciaisShopee()), app_id: lerCfg("shopee_api_app_id") };
+export function statusShopeeApi(marcaId?: string | null): { configurado: boolean; proprio: boolean; app_id: string } {
+  const proprioApp = marcaId ? lerCfgMarca("shopee_api_app_id", marcaId, false) : "";
+  const proprioSec = marcaId ? lerCfgMarca("shopee_api_secret", marcaId, false) : "";
+  return {
+    configurado: Boolean(credenciaisShopee(marcaId)),
+    proprio: marcaId ? Boolean(proprioApp && proprioSec) : Boolean(credenciaisShopee()),
+    app_id: lerCfgMarca("shopee_api_app_id", marcaId, true),
+  };
 }
 
-export function salvarCredenciaisShopee(appId: string, secret?: string) {
-  gravarCfg("shopee_api_app_id", appId.trim());
+export function salvarCredenciaisShopee(appId: string, secret?: string, marcaId?: string | null) {
+  gravarCfgMarca("shopee_api_app_id", appId.trim(), marcaId);
   // Secret vazia mantem a atual (a tela nao recebe a Secret de volta)
-  if (secret !== undefined && secret.trim()) gravarCfg("shopee_api_secret", secret.trim());
-  if (!appId.trim()) gravarCfg("shopee_api_secret", "");
+  if (secret !== undefined && secret.trim()) gravarCfgMarca("shopee_api_secret", secret.trim(), marcaId);
+  if (!appId.trim()) gravarCfgMarca("shopee_api_secret", "", marcaId);
   cache.clear();
 }
 
@@ -86,7 +84,7 @@ export async function gerarLinkCurtoShopee(
 ): Promise<{ ok: true; link: string } | { ok: false; erro: string }> {
   if (!cred) return { ok: false, erro: "AppID e Secret da Shopee não configurados." };
   const subs = subIds.map(limparSub).filter(Boolean).slice(0, 5);
-  const chaveCache = `${subs.join(",")}|${originUrl}`;
+  const chaveCache = `${cred.appId}|${subs.join(",")}|${originUrl}`;
   const emCache = cache.get(chaveCache);
   if (emCache) return { ok: true, link: emCache };
 
@@ -128,23 +126,73 @@ export async function gerarLinkCurtoShopee(
 }
 
 /**
- * Passo final da troca de link: na Shopee, se tiver API configurada, troca pelo link
- * curto oficial. Se a API falhar, mantem o link com utm_source=an_<id>.
+ * Passo final da troca de link (deep links / encurtamento oficial por plataforma e por marca):
+ * - Shopee: Open API GraphQL (s.shopee.com.br/...)
+ * - Amazon: SiteStripe via cookie de sessao (amzn.to/...)
+ * - Mercado Livre: Link Builder via cookie + CSRF + auto-cura Playwright (meli.la / mercadolivre.com/sec/...)
+ * - AliExpress: TOP API (s.click.aliexpress.com/e/...)
+ * Se a API/cookie nao estiver configurada ou falhar, mantem o link longo com a tag do usuario.
  */
 export async function finalizarLinkAfiliado<
   T extends { urlAfiliado: string; loja: LojaDetectada; convertido: boolean },
->(conv: T, urlProduto: string): Promise<T> {
-  if (conv.loja !== "shopee" || !credenciaisShopee()) return conv;
-  let limpa = urlProduto;
-  try {
-    const u = new URL(urlProduto);
-    for (const p of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "af_siteid", "sp_atk", "xptdk"]) {
-      u.searchParams.delete(p);
+>(conv: T, urlProduto: string, marcaId?: string | null): Promise<T> {
+  const credShp = conv.loja === "shopee" ? credenciaisShopee(marcaId) : null;
+  if (conv.loja === "shopee" && credShp) {
+    let limpa = urlProduto;
+    try {
+      const u = new URL(urlProduto);
+      for (const p of ["utm_source", "utm_medium", "utm_campaign", "utm_content", "utm_term", "af_siteid", "sp_atk", "xptdk"]) {
+        u.searchParams.delete(p);
+      }
+      limpa = u.toString();
+    } catch {
+      /* usa como veio */
     }
-    limpa = u.toString();
-  } catch {
-    /* usa como veio */
+    const r = await gerarLinkCurtoShopee(limpa, credShp);
+    return r.ok ? { ...conv, urlAfiliado: r.link, convertido: true } : conv;
   }
-  const r = await gerarLinkCurtoShopee(limpa);
-  return r.ok ? { ...conv, urlAfiliado: r.link, convertido: true } : conv;
+
+  if (conv.loja === "amazon" && conv.convertido && amazonCookieAtivo(marcaId)) {
+    const r = await encurtarAmazonSiteStripe(conv.urlAfiliado, marcaId);
+    if (r.ok && r.link !== conv.urlAfiliado) {
+      return { ...conv, urlAfiliado: r.link, convertido: true };
+    }
+    return conv;
+  }
+
+  if (conv.loja === "mercadolivre" && mercadoLivreCookieAtivo(marcaId)) {
+    let tagFallback = "";
+    try {
+      tagFallback = new URL(conv.urlAfiliado).searchParams.get("matt_word") || "";
+    } catch {
+      /* ignora */
+    }
+    const r = await encurtarMercadoLivre(urlProduto, tagFallback, marcaId);
+    if (r.ok && r.link !== urlProduto) {
+      return { ...conv, urlAfiliado: r.link, convertido: true };
+    }
+    return conv;
+  }
+
+  if (conv.loja === "aliexpress" && aliexpressApiAtiva(marcaId)) {
+    let limpa = urlProduto;
+    try {
+      const m = urlProduto.match(/\/item\/(\d+)\.html/);
+      if (m) {
+        limpa = `https://pt.aliexpress.com/item/${m[1]}.html`;
+      } else {
+        const u = new URL(urlProduto);
+        limpa = `${u.origin}${u.pathname}`;
+      }
+    } catch {
+      /* usa como veio */
+    }
+    const r = await encurtarAliExpress(limpa, marcaId);
+    if (r.ok && r.link !== urlProduto) {
+      return { ...conv, urlAfiliado: r.link, convertido: true };
+    }
+    return conv;
+  }
+
+  return conv;
 }

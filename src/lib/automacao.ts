@@ -68,7 +68,8 @@ export async function checarMonitor(monitorId: string): Promise<ResultadoMonitor
             aliexpress_id: marca.aliexpress_id,
             awin_id: marca.awin_id,
           }),
-          monitor.url
+          monitor.url,
+          marca.id
         );
         const precoAntigo =
           meta.precoAntigo > precoDetectado
