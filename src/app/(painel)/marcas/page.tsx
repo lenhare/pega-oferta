@@ -20,6 +20,7 @@ import {
   ExternalLink,
   Link2,
   Palette,
+  Pencil,
   Plus,
   Save,
 } from "lucide-react";
@@ -58,6 +59,10 @@ export default function MarcasPage() {
   const [gavetaIdentidade, setGavetaIdentidade] = useState(false);
   const [gavetaNova, setGavetaNova] = useState(false);
   const [novoNome, setNovoNome] = useState("");
+  const [marcaRenomeando, setMarcaRenomeando] = useState<Marca | null>(null);
+  const [nomeEditado, setNomeEditado] = useState("");
+  const [salvandoNome, setSalvandoNome] = useState(false);
+  const [erroRenomear, setErroRenomear] = useState<string | null>(null);
 
   // Testador de link ao vivo
   const [urlTeste, setUrlTeste] = useState("");
@@ -278,6 +283,41 @@ export default function MarcasPage() {
     }
   }
 
+  function abrirRenomear(m: Marca) {
+    setMarcaRenomeando(m);
+    setNomeEditado(m.nome);
+    setErroRenomear(null);
+  }
+
+  async function salvarNomeMarca(e: React.FormEvent) {
+    e.preventDefault();
+    if (!marcaRenomeando) return;
+    const limpo = nomeEditado.trim();
+    if (!limpo) {
+      setErroRenomear("Informe um nome para a marca.");
+      return;
+    }
+    setSalvandoNome(true);
+    setErroRenomear(null);
+    try {
+      const res = await fetch(`/api/marcas/${marcaRenomeando.id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ nome: limpo }),
+      });
+      if (res.ok) {
+        setMarcaRenomeando(null);
+        setAviso("Nome da marca atualizado.");
+        await carregar();
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { erro?: string };
+        setErroRenomear(d.erro || "Não foi possível atualizar o nome da marca.");
+      }
+    } finally {
+      setSalvandoNome(false);
+    }
+  }
+
   async function testarLink(e: React.FormEvent) {
     e.preventDefault();
     if (!urlTeste.trim()) return;
@@ -400,22 +440,42 @@ export default function MarcasPage() {
         </div>
       )}
 
-      {marcas.length > 1 && (
-        <div className="flex flex-wrap gap-2">
-          {marcas.map((m) => (
-            <button
-              key={m.id}
-              type="button"
-              onClick={() => setSelecionada(m)}
-              className={`rounded-[10px] border px-4 py-2 text-sm font-semibold transition ${
-                selecionada?.id === m.id
-                  ? "border-acao bg-acao text-acao-texto"
-                  : "border-linha bg-superficie text-tinta-2 hover:text-tinta"
-              }`}
-            >
-              {m.nome}
-            </button>
-          ))}
+      {marcas.length > 0 && (
+        <div className="flex flex-wrap items-center gap-2">
+          {marcas.map((m) => {
+            const ativa = selecionada?.id === m.id;
+            return (
+              <div
+                key={m.id}
+                className={`inline-flex items-center overflow-hidden rounded-[10px] border text-sm font-semibold transition ${
+                  ativa
+                    ? "border-acao bg-acao text-acao-texto"
+                    : "border-linha bg-superficie text-tinta-2 hover:text-tinta"
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={() => setSelecionada(m)}
+                  className="px-4 py-2"
+                >
+                  {m.nome}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => abrirRenomear(m)}
+                  title={`Editar nome de ${m.nome}`}
+                  aria-label={`Editar nome de ${m.nome}`}
+                  className={`flex h-full items-center border-l px-2.5 py-2 transition ${
+                    ativa
+                      ? "border-acao-texto/20 hover:bg-acao-forte"
+                      : "border-linha hover:bg-rebaixo hover:text-tinta"
+                  }`}
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                </button>
+              </div>
+            );
+          })}
         </div>
       )}
 
@@ -631,6 +691,20 @@ export default function MarcasPage() {
               </div>
             )}
 
+            {lojaFocada === "todas" && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                  Nome da marca
+                </label>
+                <input
+                  required
+                  value={selecionada.nome}
+                  onChange={(e) => setSelecionada({ ...selecionada, nome: e.target.value })}
+                  placeholder="Ex: Promo Rogers"
+                  className="campo"
+                />
+              </div>
+            )}
             {(lojaFocada === "todas" || lojaFocada === "amazon") && (
               <div>
                 <label className="mb-1 block text-xs font-semibold text-tinta-2">
@@ -764,6 +838,39 @@ export default function MarcasPage() {
           >
             <Plus className="h-4 w-4" />
             <span>Criar marca</span>
+          </button>
+        </form>
+      </Gaveta>
+
+      {/* Gaveta: Renomear marca */}
+      <Gaveta
+        aberta={Boolean(marcaRenomeando)}
+        onFechar={() => setMarcaRenomeando(null)}
+        titulo="Editar nome da marca"
+        subtitulo="Altere o nome de exibição desta marca nas abas e configurações."
+      >
+        <form onSubmit={salvarNomeMarca} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-tinta-2">Nome da marca</label>
+            <input
+              required
+              autoFocus
+              value={nomeEditado}
+              onChange={(e) => setNomeEditado(e.target.value)}
+              placeholder="Ex: Promo Rogers"
+              className="campo"
+            />
+            {erroRenomear && (
+              <p className="mt-1.5 text-xs font-medium text-fogo">{erroRenomear}</p>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={salvandoNome || !nomeEditado.trim()}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao text-sm font-semibold text-acao-texto transition hover:bg-acao-forte disabled:opacity-50"
+          >
+            <Save className="h-4 w-4" />
+            <span>{salvandoNome ? "Salvando..." : "Salvar nome"}</span>
           </button>
         </form>
       </Gaveta>

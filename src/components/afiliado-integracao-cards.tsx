@@ -552,7 +552,7 @@ export function PlaywrightCard({ marcaId, marcaNome }: { marcaId?: string; marca
   }
 
   return (
-    <section className="superficie p-5">
+    <section className="caixa p-5">
       <div className="mb-3 flex flex-wrap items-center justify-between gap-2">
         <div>
           <h2 className="flex items-center gap-2 text-sm font-bold text-tinta">

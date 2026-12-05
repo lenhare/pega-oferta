@@ -14,6 +14,9 @@ export async function PATCH(
   if (!atual) {
     return NextResponse.json({ erro: "Marca nao encontrada." }, { status: 404 });
   }
+  if (body.nome !== undefined && !body.nome.trim()) {
+    return NextResponse.json({ erro: "Nome da marca obrigatorio." }, { status: 400 });
+  }
   const erroMl = erroTagMercadoLivre(body.mercadolivre_tag);
   if (body.mercadolivre_tag !== undefined && erroMl) {
     return NextResponse.json({ erro: erroMl }, { status: 400 });
@@ -34,7 +37,7 @@ export async function PATCH(
       template_mensagem = ?
     WHERE id = ?
   `).run(
-    body.nome ?? atual.nome,
+    body.nome !== undefined ? body.nome.trim() : atual.nome,
     body.nichos ?? atual.nichos,
     body.palavras_bloqueadas ?? atual.palavras_bloqueadas,
     body.preco_min !== undefined ? Number(body.preco_min) : atual.preco_min,
