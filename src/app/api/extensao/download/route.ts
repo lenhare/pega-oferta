@@ -80,15 +80,24 @@ function criarZip(arquivos: { nome: string; dados: Buffer }[]): Buffer {
 export async function GET() {
   try {
     const dir = path.resolve(process.cwd(), "extensao-chrome");
-    const itens = await fs.readdir(dir, { withFileTypes: true });
     const arquivos: { nome: string; dados: Buffer }[] = [];
 
-    for (const item of itens) {
-      if (item.isFile()) {
-        const dados = await fs.readFile(path.join(dir, item.name));
-        arquivos.push({ nome: `pega-oferta-extensao/${item.name}`, dados });
+    async function coletar(pastaAtual: string, prefixo: string) {
+      const itens = await fs.readdir(pastaAtual, { withFileTypes: true });
+      for (const item of itens) {
+        if (item.name.startsWith(".")) continue;
+        const completo = path.join(pastaAtual, item.name);
+        const rel = `${prefixo}/${item.name}`;
+        if (item.isDirectory()) {
+          await coletar(completo, rel);
+        } else if (item.isFile()) {
+          const dados = await fs.readFile(completo);
+          arquivos.push({ nome: rel, dados });
+        }
       }
     }
+
+    await coletar(dir, "pega-oferta-extensao");
 
     const zip = criarZip(arquivos);
     return new NextResponse(new Uint8Array(zip), {

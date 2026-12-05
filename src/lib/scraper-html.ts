@@ -8,6 +8,7 @@ export interface MetadadosProduto {
   tituloPagina: string;
   precoAtual: number;
   precoAntigo: number;
+  descontoCupomLabel?: string;
 }
 
 export function decodificarEntidadesHtml(str: string): string {
@@ -308,6 +309,41 @@ function extrairAmazonDeHtml(html: string): Partial<MetadadosProduto> {
     if (old > (out.precoAtual || 0) && old <= 250_000) out.precoAntigo = old;
   }
 
+  // Cupom aplicavel na pagina da Amazon (ex.: "Aplicar cupom de 15%" ou "Cupom de R$ 50,00")
+  if (out.precoAtual && out.precoAtual > 0) {
+    const couponMatch = html.match(
+      /(?:class|id)=["'][^"']*(?:couponBadge|applicable_coupon_message|applicable-coupon-label|promoPriceBlockMessage|coupon-badge-container|couponText)[^"']*["'][^>]*>([\s\S]{0,400}?)<\/(?:span|div|label)>/i
+    );
+    const couponText = couponMatch
+      ? decodificarEntidadesHtml(couponMatch[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim()
+      : "";
+    if (couponText) {
+      const pctMatch = couponText.match(/(\d{1,2})\s*%/);
+      const valMatch = couponText.match(/R\$\s*([\d.]+(?:,\d{2})?)/i);
+      if (pctMatch) {
+        const pct = Number(pctMatch[1]);
+        if (pct > 0 && pct < 95) {
+          const comCupom = Number((out.precoAtual * (1 - pct / 100)).toFixed(2));
+          if (comCupom >= 1 && comCupom < out.precoAtual) {
+            if (!out.precoAntigo || out.precoAtual > out.precoAntigo) out.precoAntigo = out.precoAtual;
+            out.precoAtual = comCupom;
+            out.descontoCupomLabel = `Cupom ${pct}% OFF`;
+          }
+        }
+      } else if (valMatch) {
+        const val = parseNumeroPreco(valMatch[1]);
+        if (val > 0 && val < out.precoAtual) {
+          const comCupom = Number((out.precoAtual - val).toFixed(2));
+          if (comCupom >= 1) {
+            if (!out.precoAntigo || out.precoAtual > out.precoAntigo) out.precoAntigo = out.precoAtual;
+            out.precoAtual = comCupom;
+            out.descontoCupomLabel = `Cupom R$ ${val.toFixed(2).replace(".", ",")} OFF`;
+          }
+        }
+      }
+    }
+  }
+
   return out;
 }
 
@@ -393,6 +429,51 @@ function extrairMercadoLivreDeHtml(html: string): Partial<MetadadosProduto> {
     if (orig) {
       const old = parseNumeroPreco(orig[1]);
       if (old > (out.precoAtual || 0) && old <= 250_000) out.precoAntigo = old;
+    }
+  }
+
+  // Cupom no Mercado Livre (ex.: "R$ 695,99 com Cupom", "R$ 50 OFF", "10% OFF")
+  const mlCouponMatch = html.match(
+    /class=["'][^"']*(?:ui-vpp-coupons__pills-container|ui-vpp-coupons__pill|ui-pdp-promotions-pill-label|ui-vpp-coupons-badge|coupons__pills-container|coupons-badge)[^"']*["'][^>]*>([\s\S]{0,600}?)<\/(?:div|span|p|button)>/i
+  );
+  const mlCouponText = mlCouponMatch
+    ? decodificarEntidadesHtml(mlCouponMatch[1].replace(/<[^>]+>/g, " ")).replace(/\s+/g, " ").trim()
+    : "";
+  if (mlCouponText) {
+    const finalPriceMatch = mlCouponText.match(/R\$\s*([\d.,]+)\s*com\s*cupo/i);
+    if (finalPriceMatch) {
+      const parsed = parseNumeroPreco(finalPriceMatch[1]);
+      if (parsed >= 1 && parsed <= 200_000 && (!out.precoAtual || parsed < out.precoAtual)) {
+        if (out.precoAtual && (!out.precoAntigo || out.precoAtual > out.precoAntigo)) {
+          out.precoAntigo = out.precoAtual;
+        }
+        out.precoAtual = parsed;
+        out.descontoCupomLabel = "Preco com cupom";
+      }
+    } else if (out.precoAtual && out.precoAtual > 0) {
+      const valMatch = mlCouponText.match(/R\$\s*([\d.,]+)\s*OFF/i);
+      const pctMatch = mlCouponText.match(/(\d{1,2})\s*%\s*(?:OFF|com\s*cupo|de\s*desconto)/i);
+      if (valMatch) {
+        const val = parseNumeroPreco(valMatch[1]);
+        if (val > 0 && val < out.precoAtual) {
+          const comCupom = Number((out.precoAtual - val).toFixed(2));
+          if (comCupom >= 1) {
+            if (!out.precoAntigo || out.precoAtual > out.precoAntigo) out.precoAntigo = out.precoAtual;
+            out.precoAtual = comCupom;
+            out.descontoCupomLabel = `Cupom R$ ${val.toFixed(2).replace(".", ",")} OFF`;
+          }
+        }
+      } else if (pctMatch) {
+        const pct = Number(pctMatch[1]);
+        if (pct > 0 && pct < 95) {
+          const comCupom = Number((out.precoAtual * (1 - pct / 100)).toFixed(2));
+          if (comCupom >= 1 && comCupom < out.precoAtual) {
+            if (!out.precoAntigo || out.precoAtual > out.precoAntigo) out.precoAntigo = out.precoAtual;
+            out.precoAtual = comCupom;
+            out.descontoCupomLabel = `Cupom ${pct}% OFF`;
+          }
+        }
+      }
     }
   }
 
@@ -515,5 +596,11 @@ export function extrairMetadadosDeHtml(html: string, url = ""): MetadadosProduto
   }
   if (precoAntigo <= precoAtual) precoAntigo = 0;
 
-  return { imagemUrl, tituloPagina, precoAtual, precoAntigo };
+  return {
+    imagemUrl,
+    tituloPagina,
+    precoAtual,
+    precoAntigo,
+    ...(especifico.descontoCupomLabel ? { descontoCupomLabel: especifico.descontoCupomLabel } : {}),
+  };
 }

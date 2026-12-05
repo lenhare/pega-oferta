@@ -1,0 +1,317 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Pega-Oferta — Painel Lateral Pro</title>
+  <link rel="stylesheet" href="sidepanel.css">
+</head>
+<body>
+  <!-- Header -->
+  <header class="app-header">
+    <div class="header-logo">
+      <div class="logo-badge">%</div>
+      <span class="logo-text">pega-oferta<span class="logo-dot">.</span></span>
+    </div>
+    <div class="header-actions">
+      <select id="profileSelect" title="Selecione o perfil de negócio">
+        <option value="default">Perfil Padrão</option>
+      </select>
+      <button id="btnOptions" class="btn-icon" title="Configurações">
+        <svg viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"></circle>
+          <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <!-- Navigation Tabs -->
+  <nav class="tab-navigation">
+    <button class="tab-btn active" data-tab="editor">Editor</button>
+    <button class="tab-btn" data-tab="banner">Banner &amp; Mídias</button>
+    <button class="tab-btn" data-tab="history">Histórico</button>
+  </nav>
+
+  <!-- Main Content -->
+  <main class="tab-content">
+    <!-- EDITOR TAB -->
+    <section id="tab-editor" class="tab-panel active">
+      <!-- Scrape Status Banner -->
+      <div class="info-banner" id="scrapeStatus">
+        <span id="statusText">Nenhum produto detectado. Acesse um e-commerce compatível.</span>
+        <div class="scrape-controls">
+          <button id="btnManualScrape" class="btn-small">Recarregar</button>
+          <label class="auto-toggle-label">
+            <input type="checkbox" id="chkAutoUpdate" checked>
+            Auto
+          </label>
+        </div>
+      </div>
+
+      <!-- Credentials Sync Banner (Amazon / Mercado Livre) -->
+      <div id="credentialsSyncBanner" class="info-banner sync-banner hidden">
+        <div class="sync-banner-info">
+          <span id="syncPlatformIcon" class="sync-icon">🤝</span>
+          <div class="sync-banner-text">
+            <span class="sync-title">Sessão Ativa Detectada</span>
+            <span id="syncPlatformText" class="sync-subtitle">Sincronizar cookies com o Pega-Oferta</span>
+          </div>
+        </div>
+        <button id="btnSyncCredentials" class="btn-small btn-accent">Sincronizar</button>
+      </div>
+
+      <!-- Coupon Detected Banner -->
+      <div id="couponDetectedBanner" class="info-banner coupon-banner hidden">
+        <div class="coupon-banner-info">
+          <span class="coupon-icon">🎟️</span>
+          <div class="coupon-banner-text">
+            <span id="couponDetectedTitle" class="coupon-title">Valor com cupom aplicado!</span>
+            <span id="couponDetectedSubtitle" class="coupon-subtitle"></span>
+          </div>
+        </div>
+        <button id="btnToggleCouponPrice" class="btn-small" data-applied="true">Usar sem cupom</button>
+      </div>
+
+      <!-- Product Form -->
+      <div class="card">
+        <h3>Dados do Produto</h3>
+
+        <div class="form-group">
+          <label for="prodUrl">Link do Produto</label>
+          <div class="input-with-button">
+            <input type="text" id="prodUrl" placeholder="Cole o link do produto aqui...">
+            <button id="btnPasteLink" type="button" title="Colar link da área de transferência">Colar</button>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="prodTitle">Título da Oferta</label>
+          <textarea id="prodTitle" rows="2" placeholder="Ex: Smartphone Motorola Edge 40 5G..."></textarea>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="priceOriginal">Preço Original (De)</label>
+            <input type="number" id="priceOriginal" step="0.01" placeholder="0,00">
+          </div>
+          <div class="form-group half">
+            <label for="pricePromo">Preço Promo (Por)</label>
+            <input type="number" id="pricePromo" step="0.01" placeholder="0,00">
+          </div>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="couponCode">Cupom</label>
+            <input type="text" id="couponCode" placeholder="EX: DESCONTO10">
+          </div>
+          <div class="form-group half">
+            <label for="prodDiscount">Desconto (%)</label>
+            <div class="readonly-badge" id="discountPercent">0% OFF</div>
+          </div>
+        </div>
+
+        <div class="toggles-stack">
+          <label class="checkbox-inline">
+            <input type="checkbox" id="lowestPriceHistory">
+            <span>Menor Preço Histórico</span>
+          </label>
+          <button type="button" id="btnExclusiveCoupon" class="btn-exclusive-coupon" data-active="false" title="Alternar cupom exclusivo para assinantes Prime / Meli+">
+            <span class="exclusive-icon">👑</span>
+            <span class="exclusive-text">CUPOM EXCLUSIVO PARA ASSINANTES PRIME/MELI +</span>
+          </button>
+        </div>
+
+        <div class="form-row">
+          <div class="form-group half">
+            <label for="installments">Parcelamento</label>
+            <input type="text" id="installments" placeholder="Ex: 10x sem juros">
+          </div>
+          <div class="form-group half">
+            <label for="shipping">Frete</label>
+            <input type="text" id="shipping" placeholder="Ex: Frete Grátis Prime">
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label for="extraInfo">Destaque Extra (Informações Adicionais)</label>
+          <input type="text" id="extraInfo" placeholder="Ex: Menor preço dos últimos 30 dias">
+        </div>
+
+        <div class="form-group">
+          <label for="categorySelect">Categoria</label>
+          <select id="categorySelect">
+            <option value="">Nenhuma</option>
+          </select>
+        </div>
+      </div>
+
+      <!-- Image Gallery -->
+      <div class="card">
+        <h3>Galeria de Imagens</h3>
+        <p class="subtitle">Selecione a imagem que aparecerá no banner e no disparo:</p>
+        <div class="gallery-wrapper">
+          <div class="gallery-scroll" id="imageGallery">
+            <div class="gallery-placeholder">Sem imagens disponíveis.</div>
+          </div>
+        </div>
+        <div class="form-group custom-image-url">
+          <label for="customImageUrl">Ou cole a URL da imagem</label>
+          <input type="text" id="customImageUrl" placeholder="https://imagem-do-produto.jpg">
+        </div>
+      </div>
+
+      <!-- Text Generator & Dispatch -->
+      <div class="card">
+        <div class="card-header-actions">
+          <h3>Texto Promocional</h3>
+          <button id="btnAiGenerate" type="button" class="btn-ai">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="currentColor">
+              <path d="M12 2L14.7 8.3L21 9.6L16.2 14.3L17.7 21L12 17.2L6.3 21L7.8 14.3L3 9.6L9.3 8.3L12 2Z"></path>
+            </svg>
+            Gerar com IA
+          </button>
+        </div>
+        <textarea id="promoTextPreview" rows="8" placeholder="O texto promocional formatado aparecerá aqui..."></textarea>
+
+        <div class="action-grid">
+          <button id="btnCopyText" type="button" class="btn-primary full-span">
+            <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            Copiar Texto
+          </button>
+
+          <div class="channel-col">
+            <button id="btnSendTelegram" type="button" class="btn-telegram">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                <path d="M9.78 18.65l.28-4.22L17.68 7.64c.33-.3-.07-.46-.51-.18L7.02 13.8l-4.1-1.28c-.9-.28-.9-.9.18-1.32l16.06-6.19c.74-.28 1.4.18 1.15 1.25L17.52 17.52c-.22 1.05-.85 1.31-1.73.81l-4.15-3.06-2 1.93-.28 1.45z"/>
+              </svg>
+              Postar no Telegram
+            </button>
+            <select id="selectTelegramChannel" class="channel-select hidden">
+              <option value="">Canal Padrão</option>
+            </select>
+          </div>
+
+          <div class="channel-col">
+            <button id="btnSendWhatsApp" type="button" class="btn-whatsapp">
+              <svg viewBox="0 0 24 24" width="16" height="16" fill="currentColor">
+                <path d="M.057 24l1.687-6.163c-1.041-1.804-1.588-3.849-1.587-5.946C.06 5.348 5.397.01 12.008.01c3.202.001 6.212 1.246 8.477 3.514 2.266 2.268 3.507 5.28 3.505 8.484-.004 6.657-5.34 11.997-11.953 11.997-2.005-.001-3.973-.502-5.724-1.455L0 24z"/>
+              </svg>
+              Enviar WhatsApp
+            </button>
+            <select id="selectWhatsAppChannel" class="channel-select hidden">
+              <option value="">Grupo/Canal Padrão</option>
+            </select>
+          </div>
+
+          <button id="btnSaveCatalog" type="button" class="btn-secondary">
+            Salvar no Catálogo
+          </button>
+          <button id="btnSaveAndDispatch" type="button" class="btn-fire">
+            Salvar e Disparar
+          </button>
+        </div>
+
+        <div id="sendStatus" class="send-status-msg"></div>
+      </div>
+    </section>
+
+    <!-- BANNER TAB -->
+    <section id="tab-banner" class="tab-panel">
+      <div class="card">
+        <h3>Tema do Banner</h3>
+        <div class="form-group">
+          <label for="bannerTheme">Tema Visual</label>
+          <select id="bannerTheme">
+            <option value="neon-orange">Neon Orange (Pega-Oferta)</option>
+            <option value="radial-indigo">Radial Indigo (Roxo Neon)</option>
+            <option value="slate-minimal">Slate Minimal (Sóbrio)</option>
+            <option value="sunset-crimson">Sunset Crimson (Vermelho)</option>
+          </select>
+        </div>
+
+        <label class="checkbox-inline" style="margin-bottom: 10px;">
+          <input type="checkbox" id="showBadge" checked>
+          <span>Exibir Selo no Topo do Banner</span>
+        </label>
+
+        <div id="badgeConfigSection" class="badge-config-box">
+          <div class="form-group">
+            <label for="bannerLogoSource">Origem do Selo</label>
+            <select id="bannerLogoSource">
+              <option value="brand">Logotipo da Marca (Sincronizado)</option>
+              <option value="platform">Selo da Loja Parceira (Amazon, Shopee, etc.)</option>
+            </select>
+          </div>
+
+          <div class="form-group hidden" id="platformSelectGroup">
+            <label for="bannerPlatformSelect">Seletor da Loja Parceira</label>
+            <select id="bannerPlatformSelect">
+              <option value="auto">Detectar Automático (da URL)</option>
+              <option value="amazon">Amazon</option>
+              <option value="mercadolivre">Mercado Livre</option>
+              <option value="shopee">Shopee</option>
+              <option value="aliexpress">AliExpress</option>
+              <option value="shein">Shein</option>
+              <option value="magazineluiza">Magazine Luiza</option>
+              <option value="awin">Awin</option>
+              <option value="tiktokshop">TikTok Shop</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="card banner-preview-card">
+        <div class="card-header-actions">
+          <h3>Prévia do Banner (1080×1080)</h3>
+          <button id="btnRedraw" type="button" class="btn-small" title="Forçar renderização do banner">Atualizar</button>
+        </div>
+        <div class="canvas-container">
+          <canvas id="bannerCanvas" width="1080" height="1080" class="hidden"></canvas>
+          <img id="bannerImgPreview" alt="Prévia do Banner" class="banner-preview-img">
+        </div>
+
+        <div class="banner-actions">
+          <button id="btnDownloadBanner" type="button" class="btn-secondary">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path>
+              <polyline points="7 10 12 15 17 10"></polyline>
+              <line x1="12" y1="15" x2="12" y2="3"></line>
+            </svg>
+            Baixar Banner
+          </button>
+          <button id="btnCopyBanner" type="button" class="btn-secondary">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <rect x="9" y="9" width="13" height="13" rx="2" ry="2"></rect>
+              <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"></path>
+            </svg>
+            Copiar Imagem
+          </button>
+        </div>
+      </div>
+    </section>
+
+    <!-- HISTORY TAB -->
+    <section id="tab-history" class="tab-panel">
+      <div class="card">
+        <div class="card-header-actions">
+          <h3>Histórico Local</h3>
+          <button id="btnClearHistory" type="button" class="btn-small btn-danger-action">Limpar</button>
+        </div>
+        <div class="search-box">
+          <input type="text" id="historySearch" placeholder="Pesquisar por título ou cupom...">
+        </div>
+        <div class="history-list" id="historyList">
+          <div class="history-placeholder">Histórico vazio.</div>
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <script src="md5.js"></script>
+  <script src="sidepanel.js"></script>
+</body>
+</html>
