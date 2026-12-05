@@ -21,6 +21,7 @@ export async function POST(req: Request) {
     marca_id?: string;
     amazon_cookie?: string;
     mercado_livre_cookie?: string;
+    mercado_livre_csrf?: string;
     user_agent?: string;
   };
 
@@ -37,6 +38,9 @@ export async function POST(req: Request) {
 
   if (body.mercado_livre_cookie && body.mercado_livre_cookie.trim()) {
     updates.mercado_livre_cookie = body.mercado_livre_cookie.trim();
+    if (body.mercado_livre_csrf?.trim()) {
+      updates.mercado_livre_csrf = body.mercado_livre_csrf.trim();
+    }
     if (body.user_agent?.trim()) updates.mercado_livre_user_agent = body.user_agent.trim();
     markCookieStatus("mercadolivre", true, null, true, marcaId);
     sincronizados.push("Mercado Livre");

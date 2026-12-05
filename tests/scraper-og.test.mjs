@@ -151,3 +151,70 @@ test("extrairTituloDoSlugUrl e parseNumeroPreco funcionam corretamente", () => {
   assert.equal(parseNumeroPreco("1.049"), 1049);
   assert.equal(parseNumeroPreco("719.10"), 719.1);
 });
+
+test("extrairMetadadosDeHtml calcula preco com cupom percentual e valor fixo na Amazon", () => {
+  const htmlPct = `
+    <html>
+      <body>
+        <span id="productTitle">Teclado Mecanico Gamer</span>
+        <div class="priceToPay">
+          <span class="a-price-whole">200</span>
+          <span class="a-price-fraction">00</span>
+        </div>
+        <span class="couponBadge">Aplicar cupom de 15%</span>
+      </body>
+    </html>
+  `;
+  const mPct = extrairMetadadosDeHtml(htmlPct, "https://www.amazon.com.br/dp/B09TEST123");
+  assert.equal(mPct.precoAtual, 170);
+  assert.equal(mPct.precoAntigo, 200);
+  assert.equal(mPct.descontoCupomLabel, "Cupom 15% OFF");
+
+  const htmlVal = `
+    <html>
+      <body>
+        <span id="productTitle">Mouse Sem Fio</span>
+        <div class="priceToPay">
+          <span class="a-price-whole">150</span>
+          <span class="a-price-fraction">00</span>
+        </div>
+        <div id="applicable_coupon_message">Aplicar cupom de R$ 25,00 no carrinho</div>
+      </body>
+    </html>
+  `;
+  const mVal = extrairMetadadosDeHtml(htmlVal, "https://www.amazon.com.br/dp/B09TEST456");
+  assert.equal(mVal.precoAtual, 125);
+  assert.equal(mVal.precoAntigo, 150);
+});
+
+test("extrairMetadadosDeHtml pega valor com cupom no Mercado Livre", () => {
+  const htmlDireto = `
+    <html>
+      <head>
+        <meta itemprop="price" content="799.00" />
+      </head>
+      <body>
+        <h1 class="ui-pdp-title">Smart TV 43 Polegadas</h1>
+        <div class="ui-vpp-coupons__pills-container">R$ 695,99 com Cupom</div>
+      </body>
+    </html>
+  `;
+  const mDireto = extrairMetadadosDeHtml(htmlDireto, "https://www.mercadolivre.com.br/p/MLB123456");
+  assert.equal(mDireto.precoAtual, 695.99);
+  assert.equal(mDireto.precoAntigo, 799);
+
+  const htmlOff = `
+    <html>
+      <head>
+        <meta itemprop="price" content="500.00" />
+      </head>
+      <body>
+        <h1 class="ui-pdp-title">Cafeteira Expresso</h1>
+        <span class="ui-vpp-coupons-badge">R$ 50 OFF</span>
+      </body>
+    </html>
+  `;
+  const mOff = extrairMetadadosDeHtml(htmlOff, "https://www.mercadolivre.com.br/p/MLB654321");
+  assert.equal(mOff.precoAtual, 450);
+  assert.equal(mOff.precoAntigo, 500);
+});

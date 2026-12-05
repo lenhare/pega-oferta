@@ -1,18 +1,57 @@
 {
   "manifest_version": 3,
-  "name": "Pega-Oferta — Captura em 1 Clique",
-  "version": "1.2.0",
-  "description": "Puxa titulo, preco, foto e link de qualquer loja e sincroniza cookies de afiliado (Amazon e ML) com seu painel pega-oferta.",
-  "permissions": ["activeTab", "scripting", "storage", "cookies"],
-  "host_permissions": [
-    "http://localhost:3000/*",
-    "http://127.0.0.1:3000/*",
-    "https://*.amazon.com.br/*",
-    "https://*.mercadolivre.com.br/*"
+  "name": "Pega-Oferta — Painel Lateral Pro",
+  "version": "2.0.0",
+  "description": "Painel lateral completo para capturar ofertas com preço de cupom, gerar banners 1080x1080, textos com IA, converter links de afiliado e disparar no Telegram, WhatsApp e Pega-Oferta.",
+  "permissions": [
+    "activeTab",
+    "sidePanel",
+    "storage",
+    "tabs",
+    "scripting",
+    "cookies",
+    "alarms"
   ],
-  "optional_host_permissions": ["https://*/*"],
+  "host_permissions": [
+    "<all_urls>"
+  ],
+  "background": {
+    "service_worker": "background.js"
+  },
   "action": {
-    "default_popup": "popup.html",
-    "default_title": "Enviar oferta pro pega-oferta"
-  }
+    "default_title": "Abrir Painel Lateral Pega-Oferta",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "side_panel": {
+    "default_path": "sidepanel.html"
+  },
+  "options_page": "options.html",
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "*://*.amazon.com.br/*",
+        "*://*.amazon.com/*",
+        "*://*.mercadolivre.com.br/*",
+        "*://*.shopee.com.br/*",
+        "*://*.aliexpress.com/*",
+        "*://*.shein.com/*",
+        "*://*.shein.com.br/*",
+        "*://*.magazineluiza.com.br/*",
+        "*://*.magazinevoce.com.br/*"
+      ],
+      "js": [
+        "content.js"
+      ],
+      "run_at": "document_end"
+    }
+  ]
 }

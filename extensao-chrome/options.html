@@ -1,0 +1,387 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+  <meta charset="UTF-8">
+  <title>Configurações — Pega-Oferta Pro</title>
+  <link rel="stylesheet" href="options.css">
+</head>
+<body>
+  <div class="app-container">
+    <!-- Sidebar Navigation -->
+    <aside class="settings-sidebar">
+      <div class="sidebar-header">
+        <div class="logo-badge">%</div>
+        <h2>pega-oferta<span class="logo-dot">.</span></h2>
+      </div>
+      <nav class="sidebar-menu">
+        <button class="menu-item active" data-tab="general">Geral</button>
+        <button class="menu-item" data-tab="profiles">Perfis de Negócio</button>
+        <button class="menu-item" data-tab="history">Histórico &amp; Exportação</button>
+        <button class="menu-item" data-tab="categories">Categorias</button>
+      </nav>
+    </aside>
+
+    <!-- Main Content -->
+    <main class="settings-content">
+      <!-- GENERAL TAB -->
+      <section id="panel-general" class="content-panel active">
+        <div class="panel-header">
+          <h2>Configurações Gerais</h2>
+          <p>Configure integrações globais aplicáveis a toda a extensão.</p>
+        </div>
+
+        <div class="card">
+          <h3>Inteligência Artificial (Google Gemini)</h3>
+          <p class="card-subtitle">Utilizada para gerar chamadas persuasivas para seus grupos do Telegram e WhatsApp.</p>
+
+          <div class="form-group">
+            <label for="geminiApiKey">Chave de API do Gemini</label>
+            <input type="password" id="geminiApiKey" placeholder="Cole sua API Key do Google Gemini...">
+            <span class="field-hint">Obtenha uma chave gratuita no Google AI Studio. As chamadas são diretas do navegador.</span>
+          </div>
+
+          <div class="form-group" style="margin-top: 18px;">
+            <button id="btnSaveGeneral" class="btn-primary">Salvar Configurações Gerais</button>
+          </div>
+        </div>
+      </section>
+
+      <!-- PROFILES TAB -->
+      <section id="panel-profiles" class="content-panel">
+        <div class="panel-header">
+          <div class="header-actions-row">
+            <div>
+              <h2>Perfis de Negócio</h2>
+              <p>Gerencie servidores Pega-Oferta, tags de afiliado, canais e modelos de mensagem isoladamente por perfil.</p>
+            </div>
+            <button id="btnNewProfile" class="btn-primary">+ Novo Perfil</button>
+          </div>
+        </div>
+
+        <div class="profile-grid" id="profilesList"></div>
+
+        <div class="card profile-editor-card hidden" id="profileEditorCard">
+          <div class="editor-header">
+            <h3 id="editorTitle">Editando Perfil</h3>
+            <button id="btnDeleteProfile" type="button" class="btn-danger-action btn-small">Deletar Perfil</button>
+          </div>
+
+          <form id="profileForm">
+            <input type="hidden" id="profileId">
+
+            <div class="form-group">
+              <label for="profileName">Nome do Perfil</label>
+              <input type="text" id="profileName" required placeholder="Ex: Ofertas Tech, Canal Casa & Cozinha">
+            </div>
+
+            <!-- Servidor Centralizado Pega-Oferta -->
+            <div class="form-section-title">Servidor Pega-Oferta (Recomendado)</div>
+            <div class="central-box">
+              <label class="checkbox-label">
+                <input type="checkbox" id="profileCentralModeEnabled">
+                <span>Habilitar Modo Servidor Centralizado (Pega-Oferta) para este perfil</span>
+              </label>
+
+              <div class="form-row">
+                <div class="form-group half">
+                  <label for="profileCentralServerUrl">URL do Servidor Pega-Oferta</label>
+                  <input type="text" id="profileCentralServerUrl" placeholder="http://localhost:3000 ou https://seu-dominio.com">
+                </div>
+                <div class="form-group half">
+                  <label for="profileCentralServerToken">Token de API (Conexões &rarr; Gerar token)</label>
+                  <input type="password" id="profileCentralServerToken" placeholder="po_live_...">
+                </div>
+              </div>
+
+              <div class="form-row">
+                <div class="form-group half">
+                  <label for="profileMarcaId">ID da Marca no Painel (opcional)</label>
+                  <input type="text" id="profileMarcaId" placeholder="Preenchido automaticamente ao importar">
+                </div>
+                <div class="form-group half align-end">
+                  <button type="button" id="btnSyncFromSite" class="btn-accent">Importar do Painel Pega-Oferta</button>
+                </div>
+              </div>
+            </div>
+
+            <!-- Affiliate Credentials -->
+            <div class="form-section-title">Tags &amp; APIs de Afiliados (Modo Local / Fallback)</div>
+            <div class="form-accordion">
+              <div class="accordion-item">
+                <div class="accordion-header">Amazon</div>
+                <div class="accordion-content">
+                  <div class="form-group">
+                    <label for="amazonTag">Tag de Associado (Amazon Associate ID)</label>
+                    <input type="text" id="amazonTag" placeholder="Ex: associado-20">
+                  </div>
+                  <div class="form-group">
+                    <label for="amazonCookie">Cookie da Amazon (SiteStripe Link Builder)</label>
+                    <textarea id="amazonCookie" rows="2" placeholder="Cookie completo para encurtamento amzn.to..."></textarea>
+                  </div>
+                </div>
+              </div>
+
+              <div class="accordion-item">
+                <div class="accordion-header">Mercado Livre</div>
+                <div class="accordion-content">
+                  <div class="form-group">
+                    <label for="mlTag">Tag / ID de Rastreamento (Affiliate ID)</label>
+                    <input type="text" id="mlTag" placeholder="Ex: sua_tag_ml">
+                  </div>
+                  <div class="form-group">
+                    <label for="mlCookie">Cookie do Mercado Livre</label>
+                    <textarea id="mlCookie" rows="2" placeholder="Cookie da sessão de afiliados do Mercado Livre..."></textarea>
+                  </div>
+                  <div class="form-group">
+                    <label for="mlCsrf">Token CSRF (x-csrf-token - Opcional)</label>
+                    <input type="text" id="mlCsrf" placeholder="Opcional — capturado automaticamente quando possível">
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group half">
+                      <label for="mlClientId">Client ID</label>
+                      <input type="text" id="mlClientId" placeholder="ML Client ID">
+                    </div>
+                    <div class="form-group half">
+                      <label for="mlClientSecret">Client Secret</label>
+                      <input type="password" id="mlClientSecret" placeholder="ML Client Secret">
+                    </div>
+                  </div>
+                  <div class="form-row">
+                    <div class="form-group half">
+                      <label for="mlAccessToken">Access Token</label>
+                      <input type="password" id="mlAccessToken" placeholder="ML Access Token">
+                    </div>
+                    <div class="form-group half">
+                      <label for="mlRefreshToken">Refresh Token</label>
+                      <input type="password" id="mlRefreshToken" placeholder="ML Refresh Token">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="accordion-item">
+                <div class="accordion-header">Shopee</div>
+                <div class="accordion-content">
+                  <div class="form-row">
+                    <div class="form-group half">
+                      <label for="shopeeAppId">App ID (API Shopee)</label>
+                      <input type="text" id="shopeeAppId" placeholder="Shopee Affiliate App ID">
+                    </div>
+                    <div class="form-group half">
+                      <label for="shopeeSecret">App Secret (API Shopee)</label>
+                      <input type="password" id="shopeeSecret" placeholder="Shopee Affiliate App Secret">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="accordion-item">
+                <div class="accordion-header">AliExpress</div>
+                <div class="accordion-content">
+                  <div class="form-row">
+                    <div class="form-group half">
+                      <label for="aliAppKey">App Key (AliExpress API)</label>
+                      <input type="text" id="aliAppKey" placeholder="AliExpress App Key">
+                    </div>
+                    <div class="form-group half">
+                      <label for="aliSecret">App Secret (AliExpress API)</label>
+                      <input type="password" id="aliSecret" placeholder="AliExpress App Secret">
+                    </div>
+                  </div>
+                  <div class="form-group">
+                    <label for="aliTrackingId">Tracking ID (AliExpress)</label>
+                    <input type="text" id="aliTrackingId" placeholder="Ex: tracking_id_123">
+                  </div>
+                </div>
+              </div>
+
+              <div class="accordion-item">
+                <div class="accordion-header">Shein</div>
+                <div class="accordion-content">
+                  <div class="form-row">
+                    <div class="form-group half">
+                      <label for="sheinUid">ID de Membro (mi / uid)</label>
+                      <input type="text" id="sheinUid" placeholder="Ex: 3995640840">
+                    </div>
+                    <div class="form-group half">
+                      <label for="sheinToken">Token de Afiliado</label>
+                      <input type="password" id="sheinToken" placeholder="Token da API do Link Converter">
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              <div class="accordion-item">
+                <div class="accordion-header">Magazine Luiza</div>
+                <div class="accordion-content">
+                  <div class="form-group">
+                    <label for="magaluPromoterId">ID de Promotor (promoter_id)</label>
+                    <input type="text" id="magaluPromoterId" placeholder="Ex: 5747463">
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Social Media -->
+            <div class="form-section-title">Redes Sociais &amp; Disparo Local</div>
+            <div class="form-row">
+              <div class="form-group half">
+                <label for="telegramToken">Token do Bot do Telegram (Modo Local)</label>
+                <input type="password" id="telegramToken" placeholder="123456789:ABCdef...">
+              </div>
+              <div class="form-group half">
+                <label for="telegramChatId">ID do Canal / Grupo (Telegram)</label>
+                <input type="text" id="telegramChatId" placeholder="@meucanal ou -100123456">
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="whatsappChatId">ID do Grupo / Canal (WhatsApp)</label>
+              <input type="text" id="whatsappChatId" placeholder="Ex: 120363...@g.us">
+            </div>
+
+            <!-- Message Templates -->
+            <div class="form-section-title">Modelo de Mensagem (Template)</div>
+            <div class="form-group">
+              <textarea id="profileTemplate" rows="6" placeholder="Configure como a mensagem será formatada..."></textarea>
+              <div class="template-variables">
+                <strong>Variáveis:</strong>
+                <code>{title}</code>
+                <code>{price_original}</code>
+                <code>{price_promo}</code>
+                <code>{final_price}</code>
+                <code>{coupon_code}</code>
+                <code>{coupon_info}</code>
+                <code>{lowest_price_history}</code>
+                <code>{exclusive_coupon}</code>
+                <code>{link}</code>
+              </div>
+            </div>
+
+            <!-- Banner Defaults -->
+            <div class="form-section-title">Configurações Padrão de Banner</div>
+            <div class="form-row">
+              <div class="form-group half">
+                <label for="defaultTheme">Tema do Banner</label>
+                <select id="defaultTheme">
+                  <option value="neon-orange">Neon Orange (Pega-Oferta)</option>
+                  <option value="radial-indigo">Radial Indigo (Roxo Neon)</option>
+                  <option value="slate-minimal">Slate Minimal (Sóbrio)</option>
+                  <option value="sunset-crimson">Sunset Crimson (Vermelho)</option>
+                </select>
+              </div>
+              <div class="form-group half">
+                <label for="defaultLogoSource">Origem Padrão do Selo</label>
+                <select id="defaultLogoSource">
+                  <option value="brand">Logotipo da Marca (Sincronizado)</option>
+                  <option value="platform">Selo da Loja Parceira</option>
+                </select>
+              </div>
+            </div>
+            <div class="form-group">
+              <label for="defaultPlatformSelect">Loja Parceira Padrão</label>
+              <select id="defaultPlatformSelect">
+                <option value="auto">Detectar Automático (da URL)</option>
+                <option value="amazon">Amazon</option>
+                <option value="mercadolivre">Mercado Livre</option>
+                <option value="shopee">Shopee</option>
+                <option value="aliexpress">AliExpress</option>
+                <option value="shein">Shein</option>
+                <option value="magazineluiza">Magazine Luiza</option>
+                <option value="awin">Awin</option>
+                <option value="tiktokshop">TikTok Shop</option>
+              </select>
+            </div>
+
+            <div class="form-actions-buttons">
+              <button type="submit" class="btn-primary">Salvar Perfil</button>
+              <button type="button" id="btnCancelEdit" class="btn-secondary">Cancelar</button>
+            </div>
+          </form>
+        </div>
+      </section>
+
+      <!-- HISTORY TAB -->
+      <section id="panel-history" class="content-panel">
+        <div class="panel-header">
+          <div class="header-actions-row">
+            <div>
+              <h2>Histórico de Promoções</h2>
+              <p>Visualize, filtre e exporte todas as promoções criadas pela extensão.</p>
+            </div>
+            <div class="export-actions">
+              <button id="btnExportJson" class="btn-secondary">Exportar JSON</button>
+              <button id="btnExportCsv" class="btn-secondary">Exportar CSV</button>
+              <button id="btnClearHistory" class="btn-danger-action">Limpar Histórico</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="card">
+          <div class="table-filters">
+            <input type="text" id="optionsSearch" placeholder="Pesquisar por título ou cupom...">
+            <select id="filterPlatform">
+              <option value="">Todas as Lojas</option>
+              <option value="amazon">Amazon</option>
+              <option value="mercadolivre">Mercado Livre</option>
+              <option value="shopee">Shopee</option>
+              <option value="aliexpress">AliExpress</option>
+              <option value="shein">Shein</option>
+              <option value="magazineluiza">Magazine Luiza</option>
+            </select>
+          </div>
+
+          <div class="table-container">
+            <table class="data-table" id="historyTable">
+              <thead>
+                <tr>
+                  <th>Data</th>
+                  <th>Produto</th>
+                  <th>Loja</th>
+                  <th>Preço Promo</th>
+                  <th>Status</th>
+                  <th>Ações</th>
+                </tr>
+              </thead>
+              <tbody id="historyTableBody">
+                <tr>
+                  <td colspan="6" class="table-empty">Nenhuma promoção encontrada no histórico.</td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- CATEGORIES TAB -->
+      <section id="panel-categories" class="content-panel">
+        <div class="panel-header">
+          <h2>Categorias de Produtos</h2>
+          <p>Crie categorias personalizadas para organizar suas ofertas.</p>
+        </div>
+
+        <div class="card category-layout">
+          <div class="category-add-form">
+            <h3>Adicionar Categoria</h3>
+            <div class="form-group">
+              <label for="newCategoryName">Nome da Categoria</label>
+              <input type="text" id="newCategoryName" placeholder="Ex: Livros, Games, Petshop">
+            </div>
+            <button id="btnAddCategory" class="btn-primary">Criar Categoria</button>
+          </div>
+
+          <div class="category-list-pane">
+            <h3>Categorias Existentes</h3>
+            <ul id="categoriesList" class="category-list">
+              <li class="category-empty">Nenhuma categoria criada.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <div id="toast" class="toast-notification">Salvo com sucesso!</div>
+
+  <script src="options.js"></script>
+</body>
+</html>
