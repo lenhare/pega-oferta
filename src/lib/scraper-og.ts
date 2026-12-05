@@ -1,122 +1,283 @@
 import { gerarId } from "./db";
-import { fetchSeguro } from "./rede-segura";
+import { fetchSeguro, urlPublica } from "./rede-segura";
 import { getDbV3 } from "./db-v3";
+import { detectarLoja, type LojaDetectada } from "./afiliado";
+import { getConfigAfiliadoApis } from "./afiliado-config";
+import { DEFAULT_USER_AGENT, getPlatformHeaders } from "./browser-headers";
+import { consultaShopee, credenciaisShopee } from "./shopee-api";
+import {
+  connectBrowser,
+  normalizarCookieHeader,
+  parseCookiesToPlaywright,
+  temPlaywrightDisponivel,
+} from "./playwright-service";
+import {
+  ehUrlBloqueio,
+  extrairItemIdShopee,
+  extrairMetadadosDeHtml,
+  extrairTituloDoSlugUrl,
+  parseNumeroPreco,
+  type MetadadosProduto,
+} from "./scraper-html";
 
-export interface MetadadosProduto {
-  imagemUrl: string;
-  tituloPagina: string;
-  precoAtual: number;
-  precoAntigo: number;
+export {
+  ehTituloGenericoOuBloqueado,
+  ehUrlBloqueio,
+  extrairItemIdShopee,
+  extrairMetadadosDeHtml,
+  extrairTituloDoSlugUrl,
+  parseNumeroPreco,
+  type MetadadosProduto,
+} from "./scraper-html";
+
+const VAZIO: MetadadosProduto = {
+  imagemUrl: "",
+  tituloPagina: "",
+  precoAtual: 0,
+  precoAntigo: 0,
+};
+
+function mesclarMetadados(base: MetadadosProduto, extra: Partial<MetadadosProduto>): MetadadosProduto {
+  const precoAtual = base.precoAtual || extra.precoAtual || 0;
+  let precoAntigo = base.precoAntigo || extra.precoAntigo || 0;
+  if (precoAntigo <= precoAtual) precoAntigo = 0;
+  return {
+    imagemUrl: base.imagemUrl || extra.imagemUrl || "",
+    tituloPagina: base.tituloPagina || extra.tituloPagina || "",
+    precoAtual,
+    precoAntigo,
+  };
 }
 
-function parseNumeroPreco(raw: string): number {
-  const limpo = raw.trim().replace(/[^\d.,]/g, "");
-  if (!limpo) return 0;
-  // Se tem virgula como decimal (BR: 1.299,90)
-  if (/,\d{1,2}$/.test(limpo)) {
-    const n = Number(limpo.replace(/\./g, "").replace(",", "."));
-    return Number.isFinite(n) ? n : 0;
+/**
+ * Shopee Affiliate Open API (GraphQL): busca produto oficial direto por itemId.
+ * Muito mais rapido e confiavel que raspar HTML (que na Shopee e SPA/bloqueado).
+ */
+async function extrairShopeeViaApi(
+  urlStr: string,
+  marcaId?: string | null
+): Promise<MetadadosProduto | null> {
+  const ids = extrairItemIdShopee(urlStr);
+  if (!ids) return null;
+  const cred = credenciaisShopee(marcaId);
+  if (!cred) return null;
+
+  const itemIdNum = Number(ids.itemId);
+  if (!Number.isSafeInteger(itemIdNum) || itemIdNum <= 0) return null;
+
+  type RespShopee = {
+    productOfferV2?: {
+      nodes?: Array<{
+        productName?: string;
+        imageUrl?: string;
+        price?: string | number;
+        priceMin?: string | number;
+        priceMax?: string | number;
+        priceDiscountRate?: number;
+      }>;
+    };
+  };
+
+  const query = `query { productOfferV2(itemId: ${ids.itemId}, limit: 1) { nodes { productName imageUrl price priceMin priceMax priceDiscountRate } } }`;
+  const r = await consultaShopee<RespShopee>(query, cred, 8_000);
+  if (!r.ok) return null;
+  const node = r.data.productOfferV2?.nodes?.[0];
+  if (!node) return null;
+
+  const precoAtual = parseNumeroPreco(String(node.priceMin ?? node.price ?? ""));
+  const desconto = Number(node.priceDiscountRate || 0);
+  let precoAntigo = 0;
+  if (precoAtual > 0 && desconto > 0 && desconto < 95) {
+    precoAntigo = Math.round((precoAtual / (1 - desconto / 100)) * 100) / 100;
+  } else {
+    const maxP = parseNumeroPreco(String(node.priceMax ?? ""));
+    if (maxP > precoAtual) precoAntigo = maxP;
   }
-  const n = Number(limpo.replace(/,/g, ""));
-  return Number.isFinite(n) ? n : 0;
+
+  return {
+    imagemUrl: (node.imageUrl || "").trim(),
+    tituloPagina: (node.productName || "").trim(),
+    precoAtual,
+    precoAntigo: precoAntigo > precoAtual ? precoAntigo : 0,
+  };
 }
 
-export async function extrairMetadadosUrl(urlStr: string): Promise<MetadadosProduto> {
-  if (!urlStr || !/^https?:\/\//i.test(urlStr)) {
-    return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
-  }
-
+async function buscarHtmlComHeaders(
+  urlStr: string,
+  headers: Record<string, string>,
+  timeoutMs = 10_000
+): Promise<{ html: string; finalUrl: string; ok: boolean; bloqueado: boolean }> {
   try {
     const controller = new AbortController();
-    const timer = setTimeout(() => controller.abort(), 5000);
+    const timer = setTimeout(() => controller.abort(), timeoutMs);
     const res = await fetchSeguro(urlStr, {
       redirect: "follow",
       signal: controller.signal,
-      headers: {
-        "User-Agent":
-          "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/125.0.0.0 Safari/537.36",
-        Accept: "text/html,application/xhtml+xml",
+      headers,
+    });
+    const finalUrl = res.url || urlStr;
+    if (!res.ok) {
+      clearTimeout(timer);
+      return { html: "", finalUrl, ok: false, bloqueado: res.status === 403 || res.status === 503 };
+    }
+    const html = (await res.text()).slice(0, 2_000_000);
+    clearTimeout(timer);
+    const bloqueado = ehUrlBloqueio(finalUrl);
+    return { html, finalUrl, ok: true, bloqueado };
+  } catch {
+    return { html: "", finalUrl: urlStr, ok: false, bloqueado: false };
+  }
+}
+
+/**
+ * Fallback via Playwright (navegador real): usado quando o fetch simples cai em pagina
+ * SPA vazia (Shopee/AliExpress) ou verificacao de navegador (Mercado Livre com cookie configurado).
+ * Nao tenta resolver nem burlar CAPTCHA: se cair em tela de captcha/login, retorna vazio.
+ */
+async function extrairViaPlaywright(
+  urlStr: string,
+  loja: LojaDetectada,
+  marcaId?: string | null
+): Promise<MetadadosProduto> {
+  if (!(await urlPublica(urlStr))) return { ...VAZIO };
+
+  const config = getConfigAfiliadoApis(marcaId);
+  if (!temPlaywrightDisponivel(config)) return { ...VAZIO };
+
+  // No Mercado Livre sem cookie, o Playwright tambem cai em /gz/account-verification — evita abrir browser a toa
+  if (loja === "mercadolivre" && !config.mercado_livre_cookie) {
+    return { ...VAZIO };
+  }
+
+  let browser: import("playwright-core").Browser | null = null;
+  let context: import("playwright-core").BrowserContext | null = null;
+
+  try {
+    const conn = await connectBrowser(config);
+    browser = conn.browser;
+
+    const ua =
+      loja === "mercadolivre"
+        ? config.mercado_livre_user_agent || config.browser_user_agent || DEFAULT_USER_AGENT
+        : loja === "amazon"
+          ? config.amazon_user_agent || config.browser_user_agent || DEFAULT_USER_AGENT
+          : config.browser_user_agent || DEFAULT_USER_AGENT;
+
+    context = await browser.newContext({
+      userAgent: ua,
+      viewport: { width: 1366, height: 768 },
+      locale: "pt-BR",
+      timezoneId: "America/Sao_Paulo",
+    });
+
+    if (loja === "mercadolivre" && config.mercado_livre_cookie) {
+      const cookies = parseCookiesToPlaywright(config.mercado_livre_cookie, ".mercadolivre.com.br");
+      if (cookies.length > 0) await context.addCookies(cookies);
+    } else if (loja === "amazon" && config.amazon_cookie) {
+      const cookies = parseCookiesToPlaywright(config.amazon_cookie, ".amazon.com.br");
+      if (cookies.length > 0) await context.addCookies(cookies);
+    }
+
+    const page = await context.newPage();
+    await page.route("**/*", (route) => {
+      const tipo = route.request().resourceType();
+      if (tipo === "image" || tipo === "font" || tipo === "media" || tipo === "stylesheet") {
+        route.abort().catch(() => {});
+      } else {
+        route.continue().catch(() => {});
+      }
+    });
+
+    await page.goto(urlStr, { waitUntil: "domcontentloaded", timeout: 12_000 });
+    await page.waitForLoadState("load", { timeout: 6_000 }).catch(() => {});
+
+    const finalUrl = page.url();
+    if (ehUrlBloqueio(finalUrl)) return { ...VAZIO };
+
+    const html = (await page.content()).slice(0, 2_000_000);
+    return extrairMetadadosDeHtml(html, finalUrl);
+  } catch {
+    return { ...VAZIO };
+  } finally {
+    if (context) await context.close().catch(() => {});
+    if (browser) await browser.close().catch(() => {});
+  }
+}
+
+export async function extrairMetadadosUrl(
+  urlStr: string,
+  marcaId?: string | null
+): Promise<MetadadosProduto> {
+  if (!urlStr || !/^https?:\/\//i.test(urlStr)) {
+    return { ...VAZIO };
+  }
+
+  const loja = detectarLoja(urlStr);
+  let meta: MetadadosProduto = { ...VAZIO };
+
+  // 1. Shopee: API oficial primeiro (instantanea e sem bloqueio)
+  if (loja === "shopee") {
+    const apiMeta = await extrairShopeeViaApi(urlStr, marcaId);
+    if (apiMeta && (apiMeta.imagemUrl || apiMeta.tituloPagina || apiMeta.precoAtual > 0)) {
+      meta = mesclarMetadados(meta, apiMeta);
+      if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
+        return meta;
+      }
+    }
+  }
+
+  // 2. Fetch HTTP com headers completos de navegador (+ cookies configurados quando aplicavel)
+  const config = getConfigAfiliadoApis(marcaId);
+  const platform: "amazon" | "mercadolivre" | "geral" =
+    loja === "amazon" ? "amazon" : loja === "mercadolivre" ? "mercadolivre" : "geral";
+
+  const cookie =
+    loja === "amazon" && config.amazon_cookie
+      ? normalizarCookieHeader(config.amazon_cookie)
+      : "";
+
+  const headers = getPlatformHeaders(platform, config, {
+    cookie: cookie || undefined,
+  });
+
+  // Remove Accept-Encoding manual para o fetch nativo do Node descomprimir gzip/br corretamente
+  delete headers["Accept-Encoding"];
+
+  const resp = await buscarHtmlComHeaders(urlStr, headers, 10_000);
+  if (resp.ok && !resp.bloqueado && resp.html) {
+    meta = mesclarMetadados(meta, extrairMetadadosDeHtml(resp.html, resp.finalUrl));
+  }
+
+  // 2b. Amazon: se faltou foto ou preco com Chrome UA (ex.: 503 ou pagina reduzida), tenta UA de previa social
+  if (loja === "amazon" && (!meta.imagemUrl || !meta.precoAtual)) {
+    const respSocial = await buscarHtmlComHeaders(
+      urlStr,
+      {
+        "User-Agent": "WhatsApp/2.24.16.76 A",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
         "Accept-Language": "pt-BR,pt;q=0.9",
       },
-    });
-    clearTimeout(timer);
-
-    if (!res.ok) return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
-    const html = (await res.text()).slice(0, 180_000);
-
-    // 1. Foto (og:image / twitter:image / landingImage / JSON-LD)
-    const imgPatterns = [
-      /<meta[^>]+property=["']og:image(?::secure_url)?["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image(?::secure_url)?["']/i,
-      /<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i,
-      /<img[^>]+id=["']landingImage["'][^>]+src=["']([^"']+)["']/i,
-      /"image"\s*:\s*"(https?:\/\/[^"]+\.(?:jpg|jpeg|png|webp)[^"]*)"/i,
-    ];
-
-    let imagemUrl = "";
-    for (const r of imgPatterns) {
-      const m = html.match(r);
-      if (m && m[1] && /^https?:\/\//i.test(m[1])) {
-        imagemUrl = m[1].replace(/&amp;/g, "&");
-        break;
-      }
+      10_000
+    );
+    if (respSocial.ok && !respSocial.bloqueado && respSocial.html) {
+      meta = mesclarMetadados(meta, extrairMetadadosDeHtml(respSocial.html, respSocial.finalUrl));
     }
-
-    // 2. Titulo (og:title / <title>)
-    const titlePatterns = [
-      /<meta[^>]+property=["']og:title["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:title["']/i,
-      /<title[^>]*>([^<]+)<\/title>/i,
-    ];
-
-    let tituloPagina = "";
-    for (const r of titlePatterns) {
-      const m = html.match(r);
-      if (m && m[1]) {
-        tituloPagina = m[1]
-          .replace(/&amp;/g, "&")
-          .replace(/&quot;/g, '"')
-          .replace(/&#39;/g, "'")
-          .replace(/\s*\|\s*Amazon.*$/i, "")
-          .replace(/\s*\|\s*Mercado Livre.*$/i, "")
-          .replace(/\s*\|\s*Shopee.*$/i, "")
-          .trim();
-        break;
-      }
-    }
-
-    // 3. Preco atual (meta product:price:amount / JSON-LD / itemprop)
-    const pricePatterns = [
-      /<meta[^>]+property=["']product:price:amount["'][^>]+content=["']([^"']+)["']/i,
-      /<meta[^>]+content=["']([^"']+)["'][^>]+property=["']product:price:amount["']/i,
-      /<meta[^>]+itemprop=["']price["'][^>]+content=["']([^"']+)["']/i,
-      /"(?:lowPrice|price)"\s*:\s*"?(\d+(?:[.,]\d{1,2})?)"?/i,
-      /R\$\s*([\d.]+,\d{2})/i,
-    ];
-
-    let precoAtual = 0;
-    for (const r of pricePatterns) {
-      const m = html.match(r);
-      if (m && m[1]) {
-        const val = parseNumeroPreco(m[1]);
-        if (val >= 5 && val <= 100_000) {
-          precoAtual = val;
-          break;
-        }
-      }
-    }
-
-    let precoAntigo = 0;
-    const oldMatch = html.match(/"(?:highPrice|originalPrice|listPrice)"\s*:\s*"?(\d+(?:[.,]\d{1,2})?)"?/i);
-    if (oldMatch && oldMatch[1]) {
-      const val = parseNumeroPreco(oldMatch[1]);
-      if (val > precoAtual && val <= 150_000) precoAntigo = val;
-    }
-
-    return { imagemUrl, tituloPagina, precoAtual, precoAntigo };
-  } catch {
-    return { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
   }
+
+  // 3. Fallback via Playwright se faltou imagem ou (titulo e preco)
+  const incompleto = !meta.imagemUrl || (!meta.tituloPagina && !meta.precoAtual);
+  if (incompleto && (loja === "mercadolivre" || loja === "shopee" || loja === "aliexpress" || loja === "amazon")) {
+    const pwMeta = await extrairViaPlaywright(urlStr, loja, marcaId);
+    meta = mesclarMetadados(meta, pwMeta);
+  }
+
+  // 4. Ultimo recurso para titulo: extrai do slug da URL se nao conseguiu ler a pagina
+  if (!meta.tituloPagina) {
+    const slugTitle = extrairTituloDoSlugUrl(urlStr);
+    if (slugTitle) meta.tituloPagina = slugTitle;
+  }
+
+  return meta;
 }
 
 export function registrarCupomAutomatico(

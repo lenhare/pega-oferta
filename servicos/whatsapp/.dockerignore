@@ -1,0 +1,5 @@
+node_modules
+.sessao*
+.espelho.json
+.instancias.json
+*.log

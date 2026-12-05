@@ -90,17 +90,24 @@ export function detectarLoja(urlStr: string): LojaDetectada {
 
 /**
  * Ja e a pagina da loja (e nao um encurtador/redirecionador/vitrine)? So esses vao pro grupo.
- * Excecoes que sao link oficial gerado com a SUA conta: s.shopee.com.br (API da Shopee) e o
- * deep link s.click.aliexpress.com/deep_link.htm (montado com a sua aff_short_key).
+ * Excecoes que sao links oficiais gerados com a SUA conta:
+ * - amzn.to (Amazon SiteStripe)
+ * - meli.la e mercadolivre.com/sec/ (Mercado Livre Link Builder)
+ * - s.shopee.com.br (API da Shopee)
+ * - s.click.aliexpress.com/deep_link.htm e /e/ (AliExpress Portals / TOP API)
+ * A validacao de que o link curto pertence a sua conta e feita em linkComTagDoUsuario.
  */
 export function linkDeLojaOficial(url: string | null | undefined): boolean {
   const u = (url || "").trim();
   const host = hostDoLink(u);
   if (!host) return false;
-  if (/^s\.shopee\.com\.br$/.test(host)) return true;
-  if (/^s\.click\.aliexpress\.com$/.test(host)) return /\/deep_link\.htm/i.test(u);
+  if (/^amzn\.to$/i.test(host)) return true;
+  if (/^meli\.la$/i.test(host)) return true;
+  if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/sec\//i.test(u)) return true;
+  if (/^s\.shopee\.com\.br$/i.test(host)) return true;
+  if (/^s\.click\.aliexpress\.com$/i.test(host)) return /\/(deep_link\.htm|e\/)/i.test(u);
   if (!hostDeLoja(host)) return false;
-  if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/(sec|social)\//i.test(u)) return false;
+  if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/social\//i.test(u)) return false;
   return true;
 }
 
@@ -117,7 +124,7 @@ export function ehPaginaDeProduto(url: string): boolean {
   if (!loja) return false;
   if (loja === "amazon") return /\/(dp|gp\/product|gp\/aw\/d)\/[A-Z0-9]{10}/i.test(url);
   if (loja === "mercadolivre") return /\/p\/MLB\d+|MLB-?\d{7,}/i.test(url) && !ehVitrineML(url);
-  if (loja === "shopee") return /-i\.\d+\.\d+|\/product\/\d+\/\d+/.test(url);
+  if (loja === "shopee") return /-i\.\d+\.\d+|\/(?:product|opaanlp)\/\d+\/\d+/i.test(url);
   return /\/item\/\d+\.html/.test(url);
 }
 
@@ -136,7 +143,7 @@ export function chegouNaLoja(url: string): boolean {
   } catch {
     return false;
   }
-  if (/\/(unsupported|error|captcha|login|signin)(\.html)?([/?#]|$)/i.test(caminho)) return false;
+  if (/\/(unsupported|error|captcha|login|signin|gz\/account-verification|gz\/webdevice)(\.html)?([/?#]|$)/i.test(caminho)) return false;
   return true;
 }
 
@@ -251,7 +258,13 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
     if (!r) return atual;
     if (r.status >= 300 && r.status < 400 && r.local) {
       try {
-        atual = new URL(r.local, atual).toString();
+        let proximo = new URL(r.local, atual).toString();
+        // ML redireciona bots para /gz/account-verification?go=<url_real> ou /gz/webdevice/config?go=<url_real>
+        if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/gz\/(?:account-verification|webdevice)/i.test(proximo)) {
+          const go = new URL(proximo).searchParams.get("go");
+          if (go && /^https?:\/\//i.test(go)) proximo = go;
+        }
+        atual = proximo;
       } catch {
         return atual;
       }
@@ -285,7 +298,7 @@ export function extrairHashDedup(urlStr: string, tituloFallback = ""): string {
   if (loja === "shopee") {
     const m =
       urlStr.match(/-i\.(\d+)\.(\d+)/) ||
-      urlStr.match(/\/product\/(\d+)\/(\d+)/);
+      urlStr.match(/\/(?:product|opaanlp)\/(\d+)\/(\d+)/i);
     if (m) return `shopee:${m[2]}`;
   }
 
@@ -520,15 +533,48 @@ export function linkCurtoShopee(url: string): boolean {
   }
 }
 
+export function linkCurtoAmazon(url: string): boolean {
+  try {
+    return /(^|\.)(amzn\.[a-z.]+|a\.co)$/i.test(new URL(url).hostname);
+  } catch {
+    return false;
+  }
+}
+
+export function linkCurtoML(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /(^|\.)meli\.la$/i.test(u.hostname) || /mercadoli[vb]re\.com(\.[a-z]{2})?\/sec\//i.test(url);
+  } catch {
+    return false;
+  }
+}
+
+export function linkCurtoAliExpress(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /^s\.click\.aliexpress\.com$/i.test(u.hostname) && /\/e\//i.test(u.pathname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * O link carrega a SUA tag? Confere o parametro de cada loja contra o que esta salvo na marca.
- * Link curto s.shopee.com.br so conta quando a API oficial da Shopee esta ligada e o link original
- * da oferta e o produto (expandido): ai foi a sua API que gerou o link curto, com a sua conta.
+ * Links curtos oficiais (amzn.to, meli.la, mercadolivre.com/sec/, s.shopee.com.br, s.click.aliexpress.com/e/)
+ * so contam quando a respectiva API/cookie esta ligada E o link original da oferta e o produto expandido
+ * (ou seja, nao e um link curto de terceiro que nao abriu).
  */
 export function linkComTagDoUsuario(
   url: string | null | undefined,
   marca: Pick<Marca, "amazon_tag" | "shopee_id" | "mercadolivre_tag" | "aliexpress_id"> | null | undefined,
-  opcoes: { shopeeApiAtiva: boolean; urlOriginal?: string | null }
+  opcoes: {
+    shopeeApiAtiva: boolean;
+    amazonCookieAtivo?: boolean;
+    mercadoLivreCookieAtivo?: boolean;
+    aliexpressApiAtiva?: boolean;
+    urlOriginal?: string | null;
+  }
 ): boolean {
   if (!url || !marca) return false;
   let u: URL;
@@ -538,19 +584,35 @@ export function linkComTagDoUsuario(
     return false;
   }
   const loja = detectarLoja(url);
+  const original = (opcoes.urlOriginal || "").trim();
 
   if (loja === "amazon") {
+    if (linkCurtoAmazon(url)) {
+      return Boolean(
+        opcoes.amazonCookieAtivo &&
+          /^amzn\.to$/i.test(u.hostname) &&
+          detectarLoja(original) === "amazon" &&
+          !linkCurtoAmazon(original)
+      );
+    }
     const tag = tagValida(marca.amazon_tag);
     return Boolean(tag) && u.searchParams.get("tag") === tag;
   }
   if (loja === "mercadolivre") {
+    if (linkCurtoML(url)) {
+      return Boolean(
+        opcoes.mercadoLivreCookieAtivo &&
+          detectarLoja(original) === "mercadolivre" &&
+          !linkCurtoML(original) &&
+          !ehVitrineML(original)
+      );
+    }
     const t = lerTagMercadoLivre(marca.mercadolivre_tag);
     return t.completa && u.searchParams.get("matt_word") === t.word && u.searchParams.get("matt_tool") === t.tool;
   }
   if (loja === "shopee") {
     if (linkCurtoShopee(url)) {
       // Aceito so se a API oficial esta ligada E o produto original foi aberto (nao e o link curto de terceiro)
-      const original = (opcoes.urlOriginal || "").trim();
       return (
         opcoes.shopeeApiAtiva &&
         /^s\.shopee\.com\.br$/i.test(u.hostname) &&
@@ -562,6 +624,13 @@ export function linkComTagDoUsuario(
     return Boolean(id) && u.searchParams.get("utm_source") === `an_${id}`;
   }
   if (loja === "aliexpress") {
+    if (linkCurtoAliExpress(url)) {
+      return Boolean(
+        opcoes.aliexpressApiAtiva &&
+          detectarLoja(original) === "aliexpress" &&
+          !linkCurtoAliExpress(original)
+      );
+    }
     const id = tagValida(marca.aliexpress_id);
     return (
       Boolean(id) &&

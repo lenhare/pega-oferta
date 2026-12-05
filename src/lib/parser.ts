@@ -157,9 +157,12 @@ function limparUrlPlaceholder(urlStr: string): string {
 }
 
 export function extrairTitulo(texto: string): string {
+  const semEsquema =
+    /(?:^|[\s(*_~])(?:[a-z0-9-]+\.)*(?:amzn\.[a-z]{2,3}|a\.co|[a-z0-9-]+\.amazon|amazon\.com(?:\.br)?|meli\.la|mercadoli[vb]re\.com(?:\.br)?|shopee\.com\.br|shope\.ee|shp\.ee|aliexpress\.com|bit\.ly|tinyurl\.com|cutt\.ly|tidd\.ly)\/[^\s<>()]+/gi;
+
   const linhas = texto
     .split(/\r?\n/)
-    .map((l) => limparTituloOferta(l.replace(/https?:\/\/\S+/gi, "")))
+    .map((l) => limparTituloOferta(l.replace(/https?:\/\/\S+/gi, "").replace(semEsquema, "")))
     .filter((l) => l.length >= 6);
 
   const candidata =
@@ -265,14 +268,32 @@ export async function parsearTextoOferta(
   marca: Marca
 ): Promise<OfertaParseada> {
   const { encontrada: urlEncontrada, expandida: urlExpandida } = await urlDaLojaNaMensagem(textoBruto);
-  const meta = urlExpandida ? await extrairMetadadosUrl(urlExpandida) : { imagemUrl: "", tituloPagina: "" };
-  const { preco, precoAntigo, descontoPct } = extrairPrecos(textoBruto);
+  const meta = urlExpandida
+    ? await extrairMetadadosUrl(urlExpandida, marca.id)
+    : { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };
+
+  const precosTexto = extrairPrecos(textoBruto);
+  let preco = precosTexto.preco;
+  let precoAntigo = precosTexto.precoAntigo;
+  let descontoPct = precosTexto.descontoPct;
+
+  if (preco === 0 && meta.precoAtual > 0) {
+    preco = meta.precoAtual;
+    if (meta.precoAntigo > preco) {
+      precoAntigo = meta.precoAntigo;
+      descontoPct = Math.round(((precoAntigo - preco) / precoAntigo) * 100);
+    }
+  }
+
   const cupom = extrairCupom(textoBruto);
   const tituloExtraido = extrairTitulo(textoBruto);
-  const titulo = tituloExtraido === "Oferta sem titulo" && meta.tituloPagina ? meta.tituloPagina.slice(0, 140) : tituloExtraido;
+  const titulo =
+    tituloExtraido === "Oferta sem titulo" && meta.tituloPagina
+      ? (limparTituloOferta(meta.tituloPagina) || meta.tituloPagina).slice(0, 140)
+      : tituloExtraido;
 
   const conv = urlExpandida
-    ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida)
+    ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida, marca.id)
     : { urlAfiliado: "", loja: "outra" as LojaDetectada, convertido: false };
 
   const hashDedup = extrairHashDedup(urlExpandida || titulo, titulo);

@@ -6,6 +6,7 @@ dados/*.db-wal
 dados/*.db-shm
 dados/segredo-interno
 dados/segredo-interno.*
+dados/playwright-profile/
 .env
 .env.local
 *.log
@@ -18,3 +19,4 @@ servicos/whatsapp/.espelho.json
 
 servicos/whatsapp/.instancias.json
 servicos/whatsapp/.sessao-*/
+dados-whatsapp/

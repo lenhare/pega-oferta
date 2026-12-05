@@ -1,4 +1,5 @@
 import { chegouNaLoja, converterLinkAfiliado, desencurtarUrl, linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
+import { aliexpressApiAtiva, amazonCookieAtivo, mercadoLivreCookieAtivo } from "./afiliado-config";
 import { credenciaisShopee } from "./shopee-api";
 import type { Marca } from "./db";
 import { getDbGrupos, MOTIVO_SEM_TAG, triarTodos } from "./grupos";
@@ -79,10 +80,19 @@ export async function religarLinksSemLoja(): Promise<{ religadas: number; tentad
       }
       if (!loja) continue;
 
-      const conv = await finalizarLinkAfiliado(converterLinkAfiliado(loja, marca), loja);
+      const conv = await finalizarLinkAfiliado(converterLinkAfiliado(loja, marca), loja, marca.id);
       if (!linkDeLojaOficial(conv.urlAfiliado)) continue;
       // So devolve pra fila se agora o link sai com a tag dele (senao travaria de novo no envio)
-      if (!linkComTagDoUsuario(conv.urlAfiliado, marca, { shopeeApiAtiva: Boolean(credenciaisShopee()), urlOriginal: loja })) continue;
+      if (
+        !linkComTagDoUsuario(conv.urlAfiliado, marca, {
+          shopeeApiAtiva: Boolean(credenciaisShopee(marca.id)),
+          amazonCookieAtivo: amazonCookieAtivo(marca.id),
+          mercadoLivreCookieAtivo: mercadoLivreCookieAtivo(marca.id),
+          aliexpressApiAtiva: aliexpressApiAtiva(marca.id),
+          urlOriginal: loja,
+        })
+      )
+        continue;
       atualizar.run(loja, conv.urlAfiliado, conv.loja, c.id);
       soltar.run(c.id, MOTIVO_SEM_LINK, MOTIVO_SEM_TAG);
       religadas++;

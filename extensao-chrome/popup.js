@@ -108,6 +108,75 @@ async function enviar(disparar) {
   }
 }
 
+async function sincronizarCookies() {
+  const status = document.getElementById("status");
+  const servidor = document.getElementById("servidor").value.trim().replace(/\/+$/, "");
+  const token = document.getElementById("token").value.trim();
+  const permitido = await pedirPermissaoServidor(servidor);
+  await chrome.storage.local.set({ servidor, token });
+  if (!permitido) {
+    status.className = "status err";
+    status.textContent = "Sem permissao para acessar esse servidor.";
+    return;
+  }
+  if (!token) {
+    status.className = "status err";
+    status.textContent = "Cole o token de API do painel (Conexoes > Gerar token).";
+    return;
+  }
+
+  status.className = "status";
+  status.textContent = "Lendo cookies do navegador (Amazon e ML)...";
+
+  try {
+    const [amzCookies, mlCookies] = await Promise.all([
+      chrome.cookies.getAll({ domain: "amazon.com.br" }),
+      chrome.cookies.getAll({ domain: "mercadolivre.com.br" }),
+    ]);
+
+    const formatar = (lista) => {
+      const mapa = new Map();
+      for (const c of lista || []) {
+        if (c && c.name && c.value !== undefined) mapa.set(c.name, c.value);
+      }
+      return Array.from(mapa.entries())
+        .map(([k, v]) => `${k}=${v}`)
+        .join("; ");
+    };
+
+    const amazon_cookie = formatar(amzCookies);
+    const mercado_livre_cookie = formatar(mlCookies);
+
+    if (!amazon_cookie && !mercado_livre_cookie) {
+      status.className = "status err";
+      status.textContent = "Nenhum cookie encontrado. Faca login na Amazon ou ML neste Chrome.";
+      return;
+    }
+
+    const res = await fetch(`${servidor}/api/v1/cookies`, {
+      method: "POST",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
+      body: JSON.stringify({
+        amazon_cookie,
+        mercado_livre_cookie,
+        user_agent: navigator.userAgent,
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      status.className = "status err";
+      status.textContent = data.erro || `Erro HTTP ${res.status}`;
+      return;
+    }
+    status.className = "status ok";
+    status.textContent = data.mensagem || "Cookies sincronizados com sucesso!";
+  } catch (e) {
+    status.className = "status err";
+    status.textContent = "Nao alcancou o servidor. O pega-oferta esta rodando?";
+  }
+}
+
 document.getElementById("btnSalvar").addEventListener("click", () => enviar(false));
 document.getElementById("btnDisparar").addEventListener("click", () => enviar(true));
+document.getElementById("btnSyncCookies").addEventListener("click", sincronizarCookies);
 lerPagina();

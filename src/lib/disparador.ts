@@ -10,6 +10,7 @@ import { formatarMensagemOferta } from "./parser";
 import { linkDoDestino } from "./rastreio";
 import { EnderecoBloqueado, fetchConexao } from "./rede-segura";
 import { linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
+import { aliexpressApiAtiva, amazonCookieAtivo, mercadoLivreCookieAtivo } from "./afiliado-config";
 import { credenciaisShopee } from "./shopee-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
@@ -34,7 +35,10 @@ const MSG_SEM_SUA_TAG =
 export function motivoBloqueioLink(oferta: Oferta, marca: Marca | undefined): string | null {
   if (linkDeAgregador(oferta.url_afiliado)) return MSG_LINK_AGREGADOR;
   const comTag = linkComTagDoUsuario(oferta.url_afiliado, marca, {
-    shopeeApiAtiva: Boolean(credenciaisShopee()),
+    shopeeApiAtiva: Boolean(credenciaisShopee(marca?.id)),
+    amazonCookieAtivo: amazonCookieAtivo(marca?.id),
+    mercadoLivreCookieAtivo: mercadoLivreCookieAtivo(marca?.id),
+    aliexpressApiAtiva: aliexpressApiAtiva(marca?.id),
     urlOriginal: oferta.url_original,
   });
   return comTag ? null : MSG_SEM_SUA_TAG;

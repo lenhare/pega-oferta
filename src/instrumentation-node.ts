@@ -1,5 +1,6 @@
 import { tickPilotoAutomatico } from "./lib/automacao";
 import { getDbGrupos, rodadaDeEnvios } from "./lib/grupos";
+import { autoRefreshCookiesRoutine } from "./lib/playwright-service";
 import { religarLinksSemLoja } from "./lib/religar-links";
 
 // Prepara grupos/nichos e liga as fontes por nicho na primeira vez
@@ -13,6 +14,7 @@ const g = globalThis as typeof globalThis & {
   __pilotoTimer?: ReturnType<typeof setInterval>;
   __enviosTimer?: ReturnType<typeof setInterval>;
   __linksTimer?: ReturnType<typeof setInterval>;
+  __cookiesKeepAliveTimer?: ReturnType<typeof setInterval>;
 };
 
 // Busca de ofertas: no ritmo que a pessoa configurou
@@ -38,4 +40,11 @@ if (!g.__linksTimer) {
   g.__linksTimer = setInterval(() => {
     religarLinksSemLoja().catch(() => {});
   }, 60_000);
+}
+
+// Keep-alive preventivo de cookies (Mercado Livre e Amazon) via Playwright (executa a cada ~25 min)
+if (!g.__cookiesKeepAliveTimer) {
+  g.__cookiesKeepAliveTimer = setInterval(() => {
+    autoRefreshCookiesRoutine().catch(() => {});
+  }, 5 * 60_000);
 }

@@ -272,7 +272,7 @@ export async function linkDaLojaComTag(destino: string, marca: Marca): Promise<L
   if (!ehLojaOficial(loja)) return null;
   // Link curto da Shopee que nao abriu ate o produto: e o link do agregador (comissao dele). Descarta.
   if (linkCurtoShopee(final)) return null;
-  const conv = await finalizarLinkAfiliado(converterLinkAfiliado(final, marca), final);
+  const conv = await finalizarLinkAfiliado(converterLinkAfiliado(final, marca), final, marca.id);
   return { urlLoja: final, urlAfiliado: conv.urlAfiliado, loja: conv.loja };
 }
 
@@ -923,7 +923,7 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
       }
       const liberarRss = reservarDedup(hashDedup, titulo);
 
-      const conv = await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida);
+      const conv = await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida, marca.id);
       // So link oficial de loja (Amazon, Mercado Livre, Shopee, AliExpress)
       if (!ehLojaOficial(conv.loja)) {
         res.filtradas++;
