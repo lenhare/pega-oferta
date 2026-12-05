@@ -73,7 +73,7 @@ function mapearLojaPorDominio(dominio?: string | null, nome?: string | null): Lo
   return "outra";
 }
 
-function passaNosFiltros(
+export function passaNosFiltros(
   titulo: string,
   preco: number,
   marca: Marca
@@ -148,7 +148,7 @@ export function jaExisteRecente(
   return false;
 }
 
-function reservarDedup(hashDedup: string, titulo?: string): () => void {
+export function reservarDedup(hashDedup: string, titulo?: string): () => void {
   const chaves = [hashDedup];
   if (titulo) {
     const norm = normalizarTituloDedup(titulo);

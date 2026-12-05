@@ -65,6 +65,8 @@ const FONTES_GRATUITAS_BR: FonteCatalogo[] = [
 ];
 const URLS_CATALOGO = new Set(FONTES_GRATUITAS_BR.map((f) => f.url.toLowerCase()));
 import {
+  AlertTriangle,
+  Bot,
   Check,
   Chrome,
   Download,
@@ -72,14 +74,17 @@ import {
   KeyRound,
   Plus,
   Radio,
+  RefreshCw,
   Rss,
   Search,
+  Send,
   Shield,
   SlidersHorizontal,
   Sparkles,
+  Tag,
+  Trash2,
   TrendingDown,
   Users,
-  Tag,
 } from "lucide-react";
 
 interface Fonte {
@@ -98,6 +103,40 @@ interface GrupoWa {
   participantes: number;
   espelhando: boolean;
   souAdmin?: boolean;
+}
+
+interface CanalTelegramPublico {
+  id: string;
+  nome: string;
+  canal: string;
+  url: string;
+  ativa: boolean;
+  total_coletadas: number;
+  ultima_coleta: string | null;
+}
+
+interface StatusBotTelegram {
+  configurado: boolean;
+  username: string | null;
+  nome: string | null;
+  fonte_token: "dedicado" | "conexao" | null;
+  erro: string | null;
+}
+
+interface GrupoBotTelegram {
+  chat_id: string;
+  titulo: string;
+  tipo: "group" | "supergroup" | "channel";
+  username: string;
+  espelhando: number;
+  total_coletadas: number;
+  ultimo_visto: string;
+}
+
+interface ConexaoTelegramDisponivel {
+  id: string;
+  nome: string;
+  ultimo_status: string;
 }
 
 function IlustracaoRato() {
@@ -143,9 +182,31 @@ export default function FontesPage() {
 
   // Gavetas
   const [gavetaGrupos, setGavetaGrupos] = useState(false);
+  const [gavetaTelegram, setGavetaTelegram] = useState(false);
+  const [abaTelegram, setAbaTelegram] = useState<"publicos" | "bot">("publicos");
   const [gavetaAwin, setGavetaAwin] = useState(false);
   const [gavetaRss, setGavetaRss] = useState(false);
   const [gavetaExtensao, setGavetaExtensao] = useState(false);
+
+  // Espelhamento Telegram (canais publicos + Bot API)
+  const [tgCanaisPublicos, setTgCanaisPublicos] = useState<CanalTelegramPublico[]>([]);
+  const [tgBot, setTgBot] = useState<StatusBotTelegram>({
+    configurado: false,
+    username: null,
+    nome: null,
+    fonte_token: null,
+    erro: null,
+  });
+  const [tgGruposBot, setTgGruposBot] = useState<GrupoBotTelegram[]>([]);
+  const [tgConexoesDisponiveis, setTgConexoesDisponiveis] = useState<ConexaoTelegramDisponivel[]>([]);
+  const [tgCanalInput, setTgCanalInput] = useState("");
+  const [tgCanalNomeInput, setTgCanalNomeInput] = useState("");
+  const [tgBotTokenInput, setTgBotTokenInput] = useState("");
+  const [tgEditandoBot, setTgEditandoBot] = useState(false);
+  const [tgChatIdInput, setTgChatIdInput] = useState("");
+  const [tgBuscaBot, setTgBuscaBot] = useState("");
+  const [tgCarregando, setTgCarregando] = useState(false);
+  const [tgErro, setTgErro] = useState<string | null>(null);
   const [abaBiblioteca, setAbaBiblioteca] = useState<"gratuitas" | "apis" | "ferramentas">("gratuitas");
   const [ativandoLote, setAtivandoLote] = useState(false);
   const [terceirosLiberadas, setTerceirosLiberadas] = useState<boolean | null>(null);
@@ -237,9 +298,10 @@ export default function FontesPage() {
   ];
 
   const carregar = useCallback(async () => {
-    const [resF, resWa, resCfg, resTermos] = await Promise.all([
+    const [resF, resWa, resTg, resCfg, resTermos] = await Promise.all([
       fetch("/api/fontes"),
       fetch("/api/whatsapp/baileys").catch(() => null),
+      fetch("/api/telegram/espelho").catch(() => null),
       fetch("/api/config").catch(() => null),
       fetch("/api/termos").catch(() => null),
     ]);
@@ -261,6 +323,19 @@ export default function FontesPage() {
       setWaNumero(dw.numero || null);
       setGrupos(dw.grupos || []);
       setEspelhados(dw.grupos_espelhados || []);
+    }
+
+    if (resTg && resTg.ok) {
+      const dtg = (await resTg.json()) as {
+        canais_publicos?: CanalTelegramPublico[];
+        bot?: StatusBotTelegram;
+        grupos_bot?: GrupoBotTelegram[];
+        conexoes_telegram?: ConexaoTelegramDisponivel[];
+      };
+      setTgCanaisPublicos(dtg.canais_publicos || []);
+      if (dtg.bot) setTgBot(dtg.bot);
+      setTgGruposBot(dtg.grupos_bot || []);
+      setTgConexoesDisponiveis(dtg.conexoes_telegram || []);
     }
 
     if (resCfg && resCfg.ok) {
@@ -416,8 +491,213 @@ export default function FontesPage() {
     await carregar();
   }
 
+  async function adicionarCanalTelegramPublico(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tgCanalInput.trim()) return;
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          acao: "adicionar_publico",
+          canal: tgCanalInput.trim(),
+          nome: tgCanalNomeInput.trim() || undefined,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        erro?: string;
+        novas?: number;
+        canais_publicos?: CanalTelegramPublico[];
+      };
+      if (!res.ok || !d.ok) {
+        setTgErro(d.erro || "Não foi possível adicionar o canal.");
+        return;
+      }
+      if (d.canais_publicos) setTgCanaisPublicos(d.canais_publicos);
+      setTgCanalInput("");
+      setTgCanalNomeInput("");
+      setAviso(
+        `Canal público do Telegram espelhado${d.novas ? ` (${d.novas} oferta(s) recente(s) importada(s))` : ""}!`
+      );
+      await carregar();
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function alternarCanalTelegramPublico(id: string, ativa: boolean) {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "alternar_publico", id, ativa }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { canais_publicos?: CanalTelegramPublico[] };
+      if (d.canais_publicos) setTgCanaisPublicos(d.canais_publicos);
+      setAviso(ativa ? "Espelhamento do canal do Telegram ativado!" : "Espelhamento do canal pausado.");
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function removerCanalTelegramPublico(id: string) {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "remover_publico", id }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { canais_publicos?: CanalTelegramPublico[] };
+      if (d.canais_publicos) setTgCanaisPublicos(d.canais_publicos);
+      setAviso("Canal do Telegram removido.");
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function conectarBotTelegram(opcoes: { token?: string; usar_conexao_id?: string; limpar?: boolean }) {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "salvar_bot", ...opcoes }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        erro?: string;
+        bot?: StatusBotTelegram;
+        grupos_bot?: GrupoBotTelegram[];
+      };
+      if (!res.ok || !d.ok) {
+        setTgErro(d.erro || "Não foi possível conectar o Bot.");
+        return;
+      }
+      if (d.bot) setTgBot(d.bot);
+      if (d.grupos_bot) setTgGruposBot(d.grupos_bot);
+      setTgBotTokenInput("");
+      setTgEditandoBot(false);
+      setAviso(
+        opcoes.limpar
+          ? "Bot desconectado do espelhamento."
+          : `Bot @${d.bot?.username || "Telegram"} conectado ao espelhamento!`
+      );
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function sincronizarGruposBotTelegram() {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "sincronizar_bot" }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        erro?: string;
+        novas?: number;
+        grupos_descobertos?: number;
+        bot?: StatusBotTelegram;
+        grupos_bot?: GrupoBotTelegram[];
+      };
+      if (d.bot) setTgBot(d.bot);
+      if (d.grupos_bot) setTgGruposBot(d.grupos_bot);
+      if (!d.ok && d.erro) {
+        setTgErro(d.erro);
+      } else {
+        setAviso(
+          `Bot sincronizado${d.grupos_descobertos ? ` · ${d.grupos_descobertos} grupo(s) descoberto(s)` : ""}${
+            d.novas ? ` · ${d.novas} oferta(s) nova(s)` : ""
+          }.`
+        );
+      }
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function adicionarGrupoBotManual(e: React.FormEvent) {
+    e.preventDefault();
+    if (!tgChatIdInput.trim()) return;
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "adicionar_grupo_bot", chat_id: tgChatIdInput.trim() }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        erro?: string;
+        grupos_bot?: GrupoBotTelegram[];
+      };
+      if (!res.ok || !d.ok) {
+        setTgErro(d.erro || "Não foi possível adicionar esse grupo.");
+        return;
+      }
+      if (d.grupos_bot) setTgGruposBot(d.grupos_bot);
+      setTgChatIdInput("");
+      setAviso("Grupo do Telegram adicionado e espelhando!");
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function alternarGrupoBot(chatId: string, espelhando: boolean) {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "alternar_grupo_bot", chat_id: chatId, espelhando }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { grupos_bot?: GrupoBotTelegram[] };
+      if (d.grupos_bot) setTgGruposBot(d.grupos_bot);
+      setAviso(espelhando ? "Grupo do Telegram espelhado ativado!" : "Espelhamento removido do grupo.");
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function removerGrupoBot(chatId: string) {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "remover_grupo_bot", chat_id: chatId }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { grupos_bot?: GrupoBotTelegram[] };
+      if (d.grupos_bot) setTgGruposBot(d.grupos_bot);
+      setAviso("Grupo removido da lista do Bot.");
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
   const gruposFiltrados = grupos.filter((g) =>
     g.nome.toLowerCase().includes(buscaGrupo.trim().toLowerCase())
+  );
+  const tgCanaisAtivos = tgCanaisPublicos.filter((c) => c.ativa);
+  const tgGruposBotAtivos = tgGruposBot.filter((g) => g.espelhando === 1);
+  const totalTgEspelhados = tgCanaisAtivos.length + tgGruposBotAtivos.length;
+  const tgGruposBotFiltrados = tgGruposBot.filter((g) =>
+    `${g.titulo} ${g.username} ${g.chat_id}`.toLowerCase().includes(tgBuscaBot.trim().toLowerCase())
   );
 
   return (
@@ -425,7 +705,7 @@ export default function FontesPage() {
       <PageHeader
         sobrelinha="PASSO 1 · CAPTAÇÃO AUTOMÁTICA"
         titulo="Fontes & Espelho."
-        subtitulo="Escolha como quer abastecer seus grupos: espelhando grupos no WhatsApp (Modo Rataria) ou puxando direto de sites e APIs oficiais (Modo Oficial)."
+        subtitulo="Escolha como quer abastecer seus grupos: espelhando grupos no WhatsApp e Telegram (Modo Rataria) ou puxando direto de sites e APIs oficiais (Modo Oficial)."
         acoes={
           <a
             href="/ofertas"
@@ -523,16 +803,16 @@ export default function FontesPage() {
                   Modo Rataria
                 </span>
                 <span className="rounded-full bg-fogo/15 px-2 py-0.5 text-[10px] font-bold uppercase text-fogo">
-                  Espelho WhatsApp
+                  Espelho WA &amp; Telegram
                 </span>
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-tinta-2">
-                Você espelha grandes grupos de ofertas que já participa. Caiu oferta lá, o robô
+                Você espelha grandes grupos de ofertas no WhatsApp ou Telegram. Caiu oferta lá, o robô
                 <strong> arranca o link do concorrente</strong>, coloca a <strong>sua tag de afiliado</strong> e
                 joga na sua Esteira em tempo real.
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-tinta">
-                <span>• {espelhados.length} grupo(s) espelhado(s)</span>
+                <span>• {espelhados.length} WA · {totalTgEspelhados} Telegram</span>
                 <span>• Detecta cupons &amp; &ldquo;esgotou&rdquo;</span>
               </div>
             </div>
@@ -641,6 +921,100 @@ export default function FontesPage() {
                 </span>
               );
             })}
+          </div>
+        )}
+      </section>
+
+      {/* PAINEL DE ESPELHAMENTO TELEGRAM (CANAIS PUBLICOS + GRUPOS VIA BOT API) */}
+      <section className="caixa p-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div className="flex items-center gap-3.5">
+            <div className="grid h-11 w-11 place-items-center rounded-[12px] bg-[#229ED9]/15 text-[#0284c7]">
+              <Send className="h-5 w-5" />
+            </div>
+            <div>
+              <div className="flex flex-wrap items-center gap-2">
+                <h3 className="font-display text-base font-bold text-tinta">
+                  Espelhamento de Grupos do Telegram
+                </h3>
+                <span
+                  className={`selo ${
+                    tgBot.configurado || tgCanaisAtivos.length > 0 ? "selo-ok" : "selo-alerta"
+                  }`}
+                >
+                  {tgBot.configurado
+                    ? `Bot @${tgBot.username || "ativo"}`
+                    : tgCanaisAtivos.length > 0
+                    ? `${tgCanaisAtivos.length} canal(is) público(s)`
+                    : "Não configurado"}
+                </span>
+              </div>
+              <p className="mt-0.5 text-xs text-tinta-3">
+                {totalTgEspelhados > 0
+                  ? `${totalTgEspelhados} canal(is)/grupo(s) do Telegram sendo monitorados (${tgCanaisAtivos.length} público(s) · ${tgGruposBotAtivos.length} via Bot).`
+                  : "Espelhe canais públicos (@canal, sem login) ou grupos onde você pode adicionar um Bot do Telegram."}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => {
+                setTgErro(null);
+                setGavetaTelegram(true);
+              }}
+              className="inline-flex h-10 items-center gap-2 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte"
+            >
+              <SlidersHorizontal className="h-4 w-4" />
+              <span>Gerenciar Telegram ({totalTgEspelhados})</span>
+            </button>
+          </div>
+        </div>
+
+        {/* Chips dos canais publicos e grupos via Bot ja espelhados */}
+        {totalTgEspelhados > 0 && (
+          <div className="mt-4 flex flex-wrap gap-2 border-t border-linha pt-3.5">
+            {tgCanaisAtivos.map((c) => (
+              <span
+                key={`pub_${c.id}`}
+                className="inline-flex items-center gap-2 rounded-full border border-[#229ED9]/30 bg-[#229ED9]/10 px-3 py-1 text-xs font-semibold text-[#0284c7]"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-[#229ED9]" />
+                <span>{c.nome}</span>
+                <span className="rounded bg-[#229ED9]/15 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                  Público
+                </span>
+                <button
+                  type="button"
+                  onClick={() => alternarCanalTelegramPublico(c.id, false)}
+                  className="ml-0.5 text-[#0284c7]/70 hover:text-erro"
+                  title="Parar de espelhar"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
+            {tgGruposBotAtivos.map((g) => (
+              <span
+                key={`bot_${g.chat_id}`}
+                className="inline-flex items-center gap-2 rounded-full border border-ok/30 bg-ok-suave px-3 py-1 text-xs font-semibold text-ok"
+              >
+                <span className="h-1.5 w-1.5 rounded-full bg-ok" />
+                <span>{g.titulo}</span>
+                <span className="rounded bg-ok/15 px-1.5 py-0.5 text-[10px] font-bold uppercase">
+                  Bot
+                </span>
+                <button
+                  type="button"
+                  onClick={() => alternarGrupoBot(g.chat_id, false)}
+                  className="ml-0.5 text-ok/70 hover:text-erro"
+                  title="Parar de espelhar"
+                >
+                  ×
+                </button>
+              </span>
+            ))}
           </div>
         )}
       </section>
@@ -938,6 +1312,365 @@ export default function FontesPage() {
           </div>
         )}
       </section>
+
+      {/* GAVETA: ESPELHAMENTO DE GRUPOS DO TELEGRAM (CANAIS PUBLICOS + BOT API) */}
+      <Gaveta
+        aberta={gavetaTelegram}
+        onFechar={() => setGavetaTelegram(false)}
+        titulo="Espelhamento de Grupos do Telegram"
+        subtitulo="Espelhe canais públicos sem login ou conecte um Bot do Telegram para monitorar grupos onde ele participa."
+      >
+        <div className="space-y-4 pb-6">
+          {/* Abas da gaveta do Telegram */}
+          <div className="flex gap-2 border-b border-linha pb-3">
+            <button
+              type="button"
+              onClick={() => {
+                setAbaTelegram("publicos");
+                setTgErro(null);
+              }}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                abaTelegram === "publicos"
+                  ? "bg-acao text-acao-texto"
+                  : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
+              }`}
+            >
+              Canais públicos ({tgCanaisPublicos.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAbaTelegram("bot");
+                setTgErro(null);
+              }}
+              className={`inline-flex items-center gap-1.5 rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                abaTelegram === "bot"
+                  ? "bg-acao text-acao-texto"
+                  : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
+              }`}
+            >
+              <Bot className="h-3.5 w-3.5" />
+              <span>Grupos via Bot API ({tgGruposBotAtivos.length}/{tgGruposBot.length})</span>
+            </button>
+          </div>
+
+          {tgErro && (
+            <div className="flex items-start gap-2 rounded-[10px] border border-erro/30 bg-erro/10 px-3.5 py-2.5 text-xs font-medium text-erro">
+              <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+              <span>{tgErro}</span>
+            </div>
+          )}
+
+          {/* ABA 1: CANAIS PUBLICOS (SEM LOGIN) */}
+          {abaTelegram === "publicos" && (
+            <div className="space-y-4">
+              <form onSubmit={adicionarCanalTelegramPublico} className="space-y-3 rounded-[12px] border border-linha bg-fundo/60 p-3.5">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                    Canal público do Telegram (@nome ou link)
+                  </label>
+                  <input
+                    required
+                    value={tgCanalInput}
+                    onChange={(e) => setTgCanalInput(e.target.value)}
+                    placeholder="Ex: @ofertas_br ou https://t.me/ofertas_br"
+                    className="campo font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                    Nome no painel <span className="font-normal text-tinta-3">(opcional — detectado automaticamente)</span>
+                  </label>
+                  <input
+                    value={tgCanalNomeInput}
+                    onChange={(e) => setTgCanalNomeInput(e.target.value)}
+                    placeholder="Ex: Ofertas Tech Telegram"
+                    className="campo text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={tgCarregando}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-acao text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{tgCarregando ? "Verificando canal..." : "Adicionar e espelhar canal"}</span>
+                </button>
+                <p className="text-[11px] leading-relaxed text-tinta-3">
+                  Lê a prévia pública da web (<code>t.me/s/nome</code>), sem login e sem risco à conta.
+                  Para grupos privados onde você pode adicionar um bot, use a aba <strong>Grupos via Bot API</strong>.
+                </p>
+              </form>
+
+              <div className="space-y-2">
+                {tgCanaisPublicos.length === 0 ? (
+                  <p className="rounded-[10px] border border-dashed border-linha p-4 text-center text-xs text-tinta-3">
+                    Nenhum canal público do Telegram adicionado ainda.
+                  </p>
+                ) : (
+                  tgCanaisPublicos.map((c) => (
+                    <div
+                      key={c.id}
+                      className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
+                        c.ativa ? "border-[#229ED9]/40 bg-[#229ED9]/[0.06]" : "border-linha bg-fundo/50"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-tinta">{c.nome}</p>
+                        <p className="truncate text-[11px] text-tinta-3">
+                          @{c.canal} · {c.total_coletadas} coletada(s)
+                        </p>
+                      </div>
+                      <div className="flex shrink-0 items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={tgCarregando}
+                          onClick={() => alternarCanalTelegramPublico(c.id, !c.ativa)}
+                          className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                            c.ativa
+                              ? "bg-ok text-white"
+                              : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
+                          }`}
+                        >
+                          {c.ativa ? "Espelhando ✓" : "Espelhar"}
+                        </button>
+                        <button
+                          type="button"
+                          disabled={tgCarregando}
+                          onClick={() => removerCanalTelegramPublico(c.id)}
+                          className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro"
+                          title="Remover canal"
+                        >
+                          <Trash2 className="h-3.5 w-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+            </div>
+          )}
+
+          {/* ABA 2: GRUPOS VIA BOT API */}
+          {abaTelegram === "bot" && (
+            <div className="space-y-4">
+              {!tgBot.configurado || tgEditandoBot ? (
+                <div className="space-y-3 rounded-[12px] border border-linha bg-fundo/60 p-3.5">
+                  <form
+                    onSubmit={(e) => {
+                      e.preventDefault();
+                      conectarBotTelegram({ token: tgBotTokenInput });
+                    }}
+                    className="space-y-3"
+                  >
+                    <div>
+                      <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                        Token do Bot (@BotFather)
+                      </label>
+                      <input
+                        required
+                        type="password"
+                        value={tgBotTokenInput}
+                        onChange={(e) => setTgBotTokenInput(e.target.value)}
+                        placeholder="Ex: 7123456789:AAH..."
+                        className="campo font-mono text-xs"
+                      />
+                      <p className="mt-1 text-[11px] text-tinta-3">
+                        Crie um bot no <strong>@BotFather</strong> com <code>/newbot</code>. Em grupos, rode{" "}
+                        <code>/setprivacy → Disable</code> ou coloque o bot como Admin para ele ler todas as mensagens.
+                      </p>
+                    </div>
+                    <div className="flex gap-2">
+                      <button
+                        type="submit"
+                        disabled={tgCarregando}
+                        className="inline-flex h-10 flex-1 items-center justify-center gap-2 rounded-[10px] bg-acao text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+                      >
+                        <Bot className="h-4 w-4" />
+                        <span>{tgCarregando ? "Validando..." : "Conectar Bot"}</span>
+                      </button>
+                      {tgEditandoBot && (
+                        <button
+                          type="button"
+                          onClick={() => setTgEditandoBot(false)}
+                          className="h-10 rounded-[10px] border border-linha px-3 text-xs font-semibold text-tinta-2 hover:text-tinta"
+                        >
+                          Cancelar
+                        </button>
+                      )}
+                    </div>
+                  </form>
+
+                  {tgConexoesDisponiveis.length > 0 && (
+                    <div className="border-t border-linha pt-3">
+                      <p className="mb-2 text-[11px] font-semibold text-tinta-2">
+                        Ou reutilize um Bot já salvo em Conexões:
+                      </p>
+                      <div className="flex flex-wrap gap-2">
+                        {tgConexoesDisponiveis.map((cnx) => (
+                          <button
+                            key={cnx.id}
+                            type="button"
+                            disabled={tgCarregando}
+                            onClick={() => conectarBotTelegram({ usar_conexao_id: cnx.id })}
+                            className="inline-flex items-center gap-1.5 rounded-[8px] border border-linha-forte bg-superficie px-3 py-1.5 text-xs font-semibold text-tinta hover:border-fogo hover:text-fogo"
+                          >
+                            <Bot className="h-3.5 w-3.5" />
+                            <span>Usar &ldquo;{cnx.nome}&rdquo;</span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              ) : (
+                <>
+                  {/* Status do Bot conectado */}
+                  <div className="space-y-2.5 rounded-[12px] border border-ok/30 bg-ok-suave/40 p-3.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div>
+                        <p className="text-xs font-bold text-tinta">
+                          Bot conectado: @{tgBot.username || "telegram"}
+                        </p>
+                        <p className="text-[11px] text-tinta-3">
+                          {tgBot.fonte_token === "conexao" ? "Reutilizando token de Conexões" : "Token dedicado salvo localmente"}
+                        </p>
+                      </div>
+                      <div className="flex items-center gap-1.5">
+                        <button
+                          type="button"
+                          disabled={tgCarregando}
+                          onClick={sincronizarGruposBotTelegram}
+                          className="inline-flex h-8 items-center gap-1.5 rounded-[8px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+                        >
+                          <RefreshCw className={`h-3.5 w-3.5 ${tgCarregando ? "animate-spin" : ""}`} />
+                          <span>Buscar grupos</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setTgEditandoBot(true)}
+                          className="h-8 rounded-[8px] border border-linha bg-superficie px-2.5 text-[11px] font-semibold text-tinta-2 hover:text-tinta"
+                        >
+                          Trocar
+                        </button>
+                        <button
+                          type="button"
+                          disabled={tgCarregando}
+                          onClick={() => conectarBotTelegram({ limpar: true })}
+                          className="h-8 rounded-[8px] border border-linha bg-superficie px-2.5 text-[11px] font-semibold text-tinta-2 hover:text-erro"
+                        >
+                          Desconectar
+                        </button>
+                      </div>
+                    </div>
+
+                    {tgBot.erro && (
+                      <div className="flex items-start gap-2 rounded-[8px] border border-erro/30 bg-erro/10 px-2.5 py-2 text-[11px] text-erro">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{tgBot.erro}</span>
+                      </div>
+                    )}
+
+                    <p className="text-[11px] leading-relaxed text-tinta-2">
+                      <strong>Como descobrir grupos:</strong> adicione <code>@{tgBot.username}</code> no grupo ou canal
+                      (como admin ou com <em>Group Privacy</em> desativado), envie uma mensagem lá e clique em{" "}
+                      <strong>Buscar grupos</strong>.
+                    </p>
+                  </div>
+
+                  {/* Lista de grupos descobertos */}
+                  {tgGruposBot.length > 3 && (
+                    <div className="relative">
+                      <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tinta-3" />
+                      <input
+                        value={tgBuscaBot}
+                        onChange={(e) => setTgBuscaBot(e.target.value)}
+                        placeholder={`Buscar entre ${tgGruposBot.length} grupos...`}
+                        className="campo !pl-9 text-xs"
+                      />
+                    </div>
+                  )}
+
+                  <div className="space-y-2">
+                    {tgGruposBotFiltrados.length === 0 ? (
+                      <p className="rounded-[10px] border border-dashed border-linha p-4 text-center text-xs text-tinta-3">
+                        Nenhum grupo descoberto ainda. Adicione o bot ao grupo, mande uma mensagem lá e clique em{" "}
+                        <strong>Buscar grupos</strong> (ou informe o Chat ID abaixo).
+                      </p>
+                    ) : (
+                      tgGruposBotFiltrados.map((g) => {
+                        const ativo = g.espelhando === 1;
+                        const labelTipo =
+                          g.tipo === "channel" ? "Canal" : g.tipo === "supergroup" ? "Supergrupo" : "Grupo";
+                        return (
+                          <div
+                            key={g.chat_id}
+                            className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
+                              ativo ? "border-ok/40 bg-ok-suave/50" : "border-linha bg-fundo/50"
+                            }`}
+                          >
+                            <div className="min-w-0">
+                              <p className="truncate text-xs font-semibold text-tinta">{g.titulo}</p>
+                              <p className="truncate text-[11px] text-tinta-3">
+                                {labelTipo} · {g.username ? `@${g.username}` : g.chat_id} · {g.total_coletadas} coletada(s)
+                              </p>
+                            </div>
+                            <div className="flex shrink-0 items-center gap-1.5">
+                              <button
+                                type="button"
+                                disabled={tgCarregando}
+                                onClick={() => alternarGrupoBot(g.chat_id, !ativo)}
+                                className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                                  ativo
+                                    ? "bg-ok text-white"
+                                    : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
+                                }`}
+                              >
+                                {ativo ? "Espelhando ✓" : "Espelhar"}
+                              </button>
+                              <button
+                                type="button"
+                                disabled={tgCarregando}
+                                onClick={() => removerGrupoBot(g.chat_id)}
+                                className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro"
+                                title="Remover grupo"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })
+                    )}
+                  </div>
+
+                  {/* Adicionar grupo manualmente por Chat ID */}
+                  <form onSubmit={adicionarGrupoBotManual} className="space-y-2 rounded-[12px] border border-linha bg-fundo/50 p-3">
+                    <label className="block text-[11px] font-semibold text-tinta-2">
+                      Adicionar grupo/canal manualmente por Chat ID ou @
+                    </label>
+                    <div className="flex gap-2">
+                      <input
+                        value={tgChatIdInput}
+                        onChange={(e) => setTgChatIdInput(e.target.value)}
+                        placeholder="Ex: -1001234567890 ou @grupo"
+                        className="campo flex-1 font-mono text-xs"
+                      />
+                      <button
+                        type="submit"
+                        disabled={tgCarregando || !tgChatIdInput.trim()}
+                        className="shrink-0 rounded-[9px] border border-linha-forte bg-superficie px-3 text-xs font-semibold text-tinta hover:border-fogo hover:text-fogo disabled:opacity-50"
+                      >
+                        Adicionar
+                      </button>
+                    </div>
+                  </form>
+                </>
+              )}
+            </div>
+          )}
+        </div>
+      </Gaveta>
 
       {/* GAVETA: SELECIONAR GRUPOS DO WHATSAPP (BUSCA + CONTADOR) */}
       <Gaveta
