@@ -63,7 +63,24 @@ const FONTES_GRATUITAS_BR: FonteCatalogo[] = [
     }))
   ),
 ];
-const URLS_CATALOGO = new Set(FONTES_GRATUITAS_BR.map((f) => f.url.toLowerCase()));
+function normalizarUrl(url: string): string {
+  return url
+    .trim()
+    .toLowerCase()
+    .replace(/^https?:\/\//, "")
+    .replace(/^www\./, "")
+    .replace(/\/+$/, "");
+}
+
+function ehUrlTelegram(url: string): boolean {
+  return /^(https?:\/\/)?(www\.)?(t|telegram)\.me\//i.test((url || "").trim());
+}
+
+function ehUrlAwin(url: string): boolean {
+  return /api\.awin\.com\/publisher\//i.test((url || "").trim());
+}
+
+const URLS_CATALOGO = new Set(FONTES_GRATUITAS_BR.map((f) => normalizarUrl(f.url)));
 import {
   AlertTriangle,
   Bot,
@@ -73,6 +90,7 @@ import {
   ExternalLink,
   KeyRound,
   Plus,
+  PowerOff,
   Radio,
   RefreshCw,
   Rss,
@@ -209,6 +227,8 @@ export default function FontesPage() {
   const [tgErro, setTgErro] = useState<string | null>(null);
   const [abaBiblioteca, setAbaBiblioteca] = useState<"gratuitas" | "apis" | "ferramentas">("gratuitas");
   const [ativandoLote, setAtivandoLote] = useState(false);
+  const [desativandoLote, setDesativandoLote] = useState(false);
+  const [alternandoFonte, setAlternandoFonte] = useState<string | null>(null);
   const [terceirosLiberadas, setTerceirosLiberadas] = useState<boolean | null>(null);
   const [cienteTerceiros, setCienteTerceiros] = useState(false);
   const [salvandoTerceiros, setSalvandoTerceiros] = useState(false);
@@ -224,14 +244,17 @@ export default function FontesPage() {
   const [rssNome, setRssNome] = useState("");
   const [rssUrl, setRssUrl] = useState("");
 
+  const fonteAwin = fontes.find((f) => ehUrlAwin(f.url));
+  const awinAtiva = awinConectada && (!fonteAwin || fonteAwin.ativa === 1);
+
   const APIS_OFICIAIS = [
     {
       id: "awin",
       nome: "Awin Promotions API",
       logo: "/logos/magalu.png",
       lojas: "Magalu, KaBuM, Nike, Netshoes, Casas Bahia",
-      status: awinConectada ? "Conectada" : "Configura aqui",
-      conectada: awinConectada,
+      status: awinConectada ? (awinAtiva ? "Conectada" : "Desativada") : "Configura aqui",
+      conectada: awinAtiva,
       endpoint: "https://api.awin.com/publisher/{publisherId}/promotions",
       docUrl: "https://wiki.awin.com/index.php/API_get_promotions",
       docLabel: "Documentação Awin API",
@@ -416,41 +439,114 @@ export default function FontesPage() {
   }
 
   async function ativarFonteCatalogo(nome: string, url: string) {
-    const jaExiste = fontes.some((f) => f.url.toLowerCase() === url.toLowerCase());
-    if (!jaExiste) {
-      await fetch("/api/fontes", {
-        method: "POST",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ nome, tipo: "rss", url, intervalo_min: 5 }),
-      });
+    const chave = normalizarUrl(url);
+    const existente = fontes.find((f) => normalizarUrl(f.url) === chave);
+    setAlternandoFonte(chave);
+    try {
+      if (!existente) {
+        await fetch("/api/fontes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ nome, tipo: "rss", url, intervalo_min: 5 }),
+        });
+      } else if (existente.ativa !== 1) {
+        await fetch(`/api/fontes/${existente.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ ativa: true }),
+        });
+      }
+      setAviso(`Fonte "${nome}" ativa! As ofertas dela chegam em Ofertas em até 20s.`);
+      await carregar();
+    } finally {
+      setAlternandoFonte(null);
     }
-    setAviso(`Fonte "${nome}" ativa! As ofertas dela chegam em Ofertas em até 20s.`);
-    await carregar();
+  }
+
+  async function alternarFonte(id: string, ativa: boolean, nome: string, chaveControle?: string) {
+    setAlternandoFonte(chaveControle || id);
+    try {
+      await fetch(`/api/fontes/${id}`, {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ ativa }),
+      });
+      setAviso(
+        ativa
+          ? `Fonte "${nome}" reativada! As ofertas dela voltam a chegar em Ofertas.`
+          : `Fonte "${nome}" desativada. Ela não vai mais coletar ofertas até ser reativada.`
+      );
+      await carregar();
+    } finally {
+      setAlternandoFonte(null);
+    }
+  }
+
+  async function removerFonte(id: string, nome: string) {
+    setAlternandoFonte(id);
+    try {
+      await fetch(`/api/fontes/${id}`, { method: "DELETE" });
+      setAviso(`Fonte "${nome}" removida da biblioteca.`);
+      await carregar();
+    } finally {
+      setAlternandoFonte(null);
+    }
   }
 
   async function ativarTodasGratuitas() {
     setAtivandoLote(true);
     try {
-      let adicionadas = 0;
+      let ativadas = 0;
       for (const item of FONTES_GRATUITAS_BR) {
-        const jaExiste = fontes.some((f) => f.url.toLowerCase() === item.url.toLowerCase());
-        if (!jaExiste) {
+        const chave = normalizarUrl(item.url);
+        const existente = fontes.find((f) => normalizarUrl(f.url) === chave);
+        if (!existente) {
           await fetch("/api/fontes", {
             method: "POST",
             headers: { "Content-Type": "application/json" },
             body: JSON.stringify({ nome: item.nome, tipo: "rss", url: item.url, intervalo_min: 5 }),
           });
-          adicionadas++;
+          ativadas++;
+        } else if (existente.ativa !== 1) {
+          await fetch(`/api/fontes/${existente.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ativa: true }),
+          });
+          ativadas++;
         }
       }
       setAviso(
-        adicionadas > 0
-          ? `${adicionadas} fonte(s) gratuita(s) ativada(s)! As ofertas chegam em Ofertas em até 20s.`
+        ativadas > 0
+          ? `${ativadas} fonte(s) gratuita(s) ativada(s)! As ofertas chegam em Ofertas em até 20s.`
           : "Todas as fontes gratuitas do catálogo já estão ativas."
       );
       await carregar();
     } finally {
       setAtivandoLote(false);
+    }
+  }
+
+  async function desativarTodasGratuitas() {
+    const ativasCatalogo = fontes.filter(
+      (f) => f.ativa === 1 && URLS_CATALOGO.has(normalizarUrl(f.url))
+    );
+    if (ativasCatalogo.length === 0) return;
+    setDesativandoLote(true);
+    try {
+      await Promise.all(
+        ativasCatalogo.map((f) =>
+          fetch(`/api/fontes/${f.id}`, {
+            method: "PATCH",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({ ativa: false }),
+          })
+        )
+      );
+      setAviso(`${ativasCatalogo.length} fonte(s) gratuita(s) desativada(s).`);
+      await carregar();
+    } finally {
+      setDesativandoLote(false);
     }
   }
 
@@ -465,8 +561,8 @@ export default function FontesPage() {
         body: JSON.stringify({ awin_api_token: awinToken.trim() }),
       });
       const url = `https://api.awin.com/publisher/${awinPublisherId.trim()}/promotions`;
-      const jaExiste = fontes.some((f) => /api\.awin\.com\/publisher\//i.test(f.url));
-      if (!jaExiste) {
+      const existente = fontes.find((f) => ehUrlAwin(f.url));
+      if (!existente) {
         await fetch("/api/fontes", {
           method: "POST",
           headers: { "Content-Type": "application/json" },
@@ -476,6 +572,12 @@ export default function FontesPage() {
             url,
             intervalo_min: 15,
           }),
+        });
+      } else {
+        await fetch(`/api/fontes/${existente.id}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url, ativa: true }),
         });
       }
       setAwinConectada(true);
@@ -717,6 +819,17 @@ export default function FontesPage() {
   const tgGruposBotFiltrados = tgGruposBot.filter((g) =>
     `${g.titulo} ${g.username} ${g.chat_id}`.toLowerCase().includes(tgBuscaBot.trim().toLowerCase())
   );
+  const totalGratuitasAtivas = FONTES_GRATUITAS_BR.filter((item) =>
+    fontes.some((f) => normalizarUrl(f.url) === normalizarUrl(item.url) && f.ativa === 1)
+  ).length;
+  const fontesCustom = fontes.filter(
+    (f) =>
+      f.tipo === "rss" &&
+      !URLS_CATALOGO.has(normalizarUrl(f.url)) &&
+      !ehUrlAwin(f.url) &&
+      !ehUrlTelegram(f.url)
+  );
+  const fontesCustomAtivas = fontesCustom.filter((f) => f.ativa === 1);
 
   return (
     <div className="space-y-6">
@@ -1049,10 +1162,21 @@ export default function FontesPage() {
             </p>
           </div>
           <div className="flex flex-wrap items-center gap-2">
-            {abaBiblioteca === "gratuitas" && (
+            {abaBiblioteca === "gratuitas" && totalGratuitasAtivas > 0 && (
               <button
                 type="button"
-                disabled={ativandoLote}
+                disabled={desativandoLote || ativandoLote}
+                onClick={desativarTodasGratuitas}
+                className="inline-flex h-9 items-center gap-1.5 rounded-[9px] border border-linha-forte bg-superficie px-3.5 text-xs font-semibold text-tinta-2 hover:border-erro/40 hover:text-erro disabled:opacity-50"
+              >
+                <PowerOff className="h-3.5 w-3.5" />
+                <span>{desativandoLote ? "Desativando..." : `Desativar todas (${totalGratuitasAtivas})`}</span>
+              </button>
+            )}
+            {abaBiblioteca === "gratuitas" && totalGratuitasAtivas < FONTES_GRATUITAS_BR.length && (
+              <button
+                type="button"
+                disabled={ativandoLote || desativandoLote}
                 onClick={ativarTodasGratuitas}
                 className="inline-flex h-9 items-center gap-1.5 rounded-[9px] bg-acao px-3.5 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
               >
@@ -1082,7 +1206,7 @@ export default function FontesPage() {
                 : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
             }`}
           >
-            Gratuitas BR ({FONTES_GRATUITAS_BR.length})
+            Gratuitas BR ({totalGratuitasAtivas}/{FONTES_GRATUITAS_BR.length})
           </button>
           <button
             type="button"
@@ -1104,7 +1228,7 @@ export default function FontesPage() {
                 : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
             }`}
           >
-            Extensão, Monitor &amp; RSS ({fontes.filter((f) => f.tipo === "rss" && !URLS_CATALOGO.has(f.url.toLowerCase())).length} custom)
+            Extensão, Monitor &amp; RSS ({fontesCustomAtivas.length}/{fontesCustom.length} custom)
           </button>
         </div>
 
@@ -1142,7 +1266,10 @@ export default function FontesPage() {
         {abaBiblioteca === "gratuitas" && (
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
             {FONTES_GRATUITAS_BR.filter((f) => nichoCatalogo === "todos" || f.nicho === nichoCatalogo).map((item) => {
-              const ativa = fontes.some((f) => f.url.toLowerCase() === item.url.toLowerCase());
+              const chave = normalizarUrl(item.url);
+              const existente = fontes.find((f) => normalizarUrl(f.url) === chave);
+              const ativa = existente?.ativa === 1;
+              const ocupada = alternandoFonte === chave || ativandoLote || desativandoLote;
               return (
                 <article key={item.url} className="caixa flex flex-col justify-between p-5">
                   <div>
@@ -1157,22 +1284,36 @@ export default function FontesPage() {
                         <span className="truncate">{item.nome}</span>
                       </span>
                       <span className={`selo shrink-0 ${ativa ? "selo-ok" : ""}`}>
-                        {ativa ? "Ativa ✓" : "Grátis"}
+                        {ativa ? "Ativa ✓" : existente ? "Desativada" : "Grátis"}
                       </span>
                     </div>
                     <p className="mt-3 text-xs leading-relaxed text-tinta-2">{item.descricao}</p>
                   </div>
                   <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
                     <span className="text-[11px] font-medium text-tinta-3">{item.categoria}</span>
-                    <button
-                      type="button"
-                      onClick={() => ativarFonteCatalogo(item.nome, item.url)}
-                      className={`text-xs font-semibold hover:underline ${
-                        ativa ? "text-ok" : "text-fogo"
-                      }`}
-                    >
-                      {ativa ? "Sincronizando" : "Ativar em 1 clique"}
-                    </button>
+                    {ativa && existente ? (
+                      <button
+                        type="button"
+                        disabled={ocupada}
+                        onClick={() => alternarFonte(existente.id, false, item.nome, chave)}
+                        className="text-xs font-semibold text-tinta-2 hover:text-erro hover:underline disabled:opacity-50"
+                      >
+                        {alternandoFonte === chave ? "Desativando..." : "Desativar"}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        disabled={ocupada}
+                        onClick={() => ativarFonteCatalogo(item.nome, item.url)}
+                        className="text-xs font-semibold text-fogo hover:underline disabled:opacity-50"
+                      >
+                        {alternandoFonte === chave
+                          ? "Ativando..."
+                          : existente
+                          ? "Reativar"
+                          : "Ativar em 1 clique"}
+                      </button>
+                    )}
                   </div>
                 </article>
               );
@@ -1216,14 +1357,46 @@ export default function FontesPage() {
                     <ExternalLink className="h-3 w-3" />
                   </a>
                   {api.acao === "awin" ? (
-                    <button
-                      type="button"
-                      onClick={() => setGavetaAwin(true)}
-                      className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline"
-                    >
-                      <KeyRound className="h-3 w-3" />
-                      <span>{api.conectada ? "Editar chave" : "Conectar chave"}</span>
-                    </button>
+                    <div className="flex items-center gap-3">
+                      {awinConectada && fonteAwin && (
+                        <button
+                          type="button"
+                          disabled={alternandoFonte === fonteAwin.id}
+                          onClick={() =>
+                            alternarFonte(
+                              fonteAwin.id,
+                              fonteAwin.ativa !== 1,
+                              "Awin Promotions API"
+                            )
+                          }
+                          className={`text-xs font-semibold hover:underline disabled:opacity-50 ${
+                            fonteAwin.ativa === 1
+                              ? "text-tinta-2 hover:text-erro"
+                              : "text-ok"
+                          }`}
+                        >
+                          {alternandoFonte === fonteAwin.id
+                            ? "Salvando..."
+                            : fonteAwin.ativa === 1
+                            ? "Desativar"
+                            : "Reativar"}
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (!awinPublisherId && fonteAwin) {
+                            const match = fonteAwin.url.match(/\/publisher\/([^/]+)\//i);
+                            if (match?.[1]) setAwinPublisherId(match[1]);
+                          }
+                          setGavetaAwin(true);
+                        }}
+                        className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline"
+                      >
+                        <KeyRound className="h-3 w-3" />
+                        <span>{awinConectada ? "Editar chave" : "Conectar chave"}</span>
+                      </button>
+                    </div>
                   ) : (
                     <Link
                       href="/marcas"
@@ -1240,93 +1413,154 @@ export default function FontesPage() {
 
         {/* ABA 3: EXTENSÃO CHROME, MONITOR E RSS CUSTOM */}
         {abaBiblioteca === "ferramentas" && (
-          <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
-            {/* Extensao Chrome */}
-            <article className="caixa flex flex-col justify-between p-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                    <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[#181B22] text-white">
-                      <Chrome className="h-4 w-4" />
+          <div className="space-y-4">
+            <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-3">
+              {/* Extensao Chrome */}
+              <article className="caixa flex flex-col justify-between p-5">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
+                      <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-[#181B22] text-white">
+                        <Chrome className="h-4 w-4" />
+                      </span>
+                      <span>Extensão Chrome</span>
                     </span>
-                    <span>Extensão Chrome</span>
-                  </span>
-                  <span className="selo">1 clique</span>
+                    <span className="selo">1 clique</span>
+                  </div>
+                  <p className="mt-3 text-xs leading-relaxed text-tinta-2">
+                    Achou um achado navegando na Amazon, ML ou Shopee? Clica no ícone da extensão e já cai na Esteira com foto e sua tag.
+                  </p>
                 </div>
-                <p className="mt-3 text-xs leading-relaxed text-tinta-2">
-                  Achou um achado navegando na Amazon, ML ou Shopee? Clica no ícone da extensão e já cai na Esteira com foto e sua tag.
-                </p>
-              </div>
-              <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
-                <button
-                  type="button"
-                  onClick={() => setGavetaExtensao(true)}
-                  className="text-xs font-medium text-tinta-2 hover:text-tinta"
-                >
-                  Como instalar
-                </button>
-                <a
-                  href="/api/extensao/download"
-                  className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline"
-                >
-                  <Download className="h-3.5 w-3.5" />
-                  <span>Baixar .zip</span>
-                </a>
-              </div>
-            </article>
+                <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
+                  <button
+                    type="button"
+                    onClick={() => setGavetaExtensao(true)}
+                    className="text-xs font-medium text-tinta-2 hover:text-tinta"
+                  >
+                    Como instalar
+                  </button>
+                  <a
+                    href="/api/extensao/download"
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    <span>Baixar .zip</span>
+                  </a>
+                </div>
+              </article>
 
-            {/* Monitor de Preco */}
-            <article className="caixa flex flex-col justify-between p-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                    <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-ok-suave text-ok">
-                      <TrendingDown className="h-4 w-4" />
+              {/* Monitor de Preco */}
+              <article className="caixa flex flex-col justify-between p-5">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
+                      <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-ok-suave text-ok">
+                        <TrendingDown className="h-4 w-4" />
+                      </span>
+                      <span>Monitor de Preço</span>
                     </span>
-                    <span>Monitor de Preço</span>
-                  </span>
-                  <span className="selo">Automático</span>
+                    <span className="selo">Automático</span>
+                  </div>
+                  <p className="mt-3 text-xs leading-relaxed text-tinta-2">
+                    Cadastre produtos campeões + preço-alvo. Quando o preço cair na loja, o robô cria a oferta sozinho e avisa você.
+                  </p>
                 </div>
-                <p className="mt-3 text-xs leading-relaxed text-tinta-2">
-                  Cadastre produtos campeões + preço-alvo. Quando o preço cair na loja, o robô cria a oferta sozinho e avisa você.
-                </p>
-              </div>
-              <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
-                <span className="text-[11px] text-tinta-3">Vigia 24h</span>
-                <Link href="/monitor" className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline">
-                  <span>Abrir Monitor</span>
-                  <ExternalLink className="h-3 w-3" />
-                </Link>
-              </div>
-            </article>
+                <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
+                  <span className="text-[11px] text-tinta-3">Vigia 24h</span>
+                  <Link href="/monitor" className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline">
+                    <span>Abrir Monitor</span>
+                    <ExternalLink className="h-3 w-3" />
+                  </Link>
+                </div>
+              </article>
 
-            {/* Feeds RSS extras cadastrados */}
-            <article className="caixa flex flex-col justify-between p-5">
-              <div>
-                <div className="flex items-center justify-between">
-                  <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
-                    <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-rebaixo text-tinta">
-                      <Rss className="h-4 w-4" />
+              {/* Feeds RSS extras cadastrados */}
+              <article className="caixa flex flex-col justify-between p-5">
+                <div>
+                  <div className="flex items-center justify-between">
+                    <span className="inline-flex items-center gap-2 font-display text-sm font-extrabold text-tinta">
+                      <span className="grid h-8 w-8 place-items-center rounded-[9px] bg-rebaixo text-tinta">
+                        <Rss className="h-4 w-4" />
+                      </span>
+                      <span>Feeds RSS Custom</span>
                     </span>
-                    <span>Feeds RSS Custom</span>
-                  </span>
-                  <span className="selo">{fontes.filter((f) => f.tipo === "rss" && !URLS_CATALOGO.has(f.url.toLowerCase())).length} ativos</span>
+                    <span className="selo">{fontesCustomAtivas.length} ativos</span>
+                  </div>
+                  <p className="mt-3 text-xs leading-relaxed text-tinta-2">
+                    Adicione qualquer blog de achados, portal de hardware ou feed XML. O coletor lê automaticamente no ciclo do Piloto.
+                  </p>
                 </div>
-                <p className="mt-3 text-xs leading-relaxed text-tinta-2">
-                  Adicione qualquer blog de achados, portal de hardware ou feed XML. O coletor lê automaticamente no ciclo do Piloto.
-                </p>
+                <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
+                  <span className="text-[11px] text-tinta-3">XML / Atom / JSON</span>
+                  <button
+                    type="button"
+                    onClick={() => setGavetaRss(true)}
+                    className="text-xs font-semibold text-fogo hover:underline"
+                  >
+                    + Adicionar feed
+                  </button>
+                </div>
+              </article>
+            </div>
+
+            {fontesCustom.length > 0 && (
+              <div className="caixa p-5">
+                <div className="mb-3 flex items-center justify-between gap-2">
+                  <h3 className="font-display text-sm font-extrabold text-tinta">
+                    Suas fontes RSS / URL ({fontesCustomAtivas.length}/{fontesCustom.length} ativas)
+                  </h3>
+                </div>
+                <div className="space-y-2">
+                  {fontesCustom.map((f) => {
+                    const ativa = f.ativa === 1;
+                    const ocupada = alternandoFonte === f.id;
+                    return (
+                      <div
+                        key={f.id}
+                        className={`flex flex-wrap items-center justify-between gap-3 rounded-[10px] border p-3 transition ${
+                          ativa ? "border-ok/35 bg-ok-suave/30" : "border-linha bg-fundo/50"
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-2">
+                            <p className="truncate text-xs font-semibold text-tinta">{f.nome}</p>
+                            <span className={`selo shrink-0 ${ativa ? "selo-ok" : ""}`}>
+                              {ativa ? "Ativa ✓" : "Desativada"}
+                            </span>
+                          </div>
+                          <p className="truncate font-mono text-[11px] text-tinta-3">
+                            {f.url} · {f.total_coletadas || 0} coletada(s)
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={ocupada}
+                            onClick={() => alternarFonte(f.id, !ativa, f.nome)}
+                            className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition disabled:opacity-50 ${
+                              ativa
+                                ? "border border-linha-forte bg-superficie text-tinta-2 hover:border-erro/40 hover:text-erro"
+                                : "bg-acao text-acao-texto hover:bg-acao-forte"
+                            }`}
+                          >
+                            {ocupada ? "Salvando..." : ativa ? "Desativar" : "Reativar"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={ocupada}
+                            onClick={() => removerFonte(f.id, f.nome)}
+                            className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro disabled:opacity-50"
+                            title="Remover fonte"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
-              <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
-                <span className="text-[11px] text-tinta-3">XML / Atom / JSON</span>
-                <button
-                  type="button"
-                  onClick={() => setGavetaRss(true)}
-                  className="text-xs font-semibold text-fogo hover:underline"
-                >
-                  + Adicionar feed
-                </button>
-              </div>
-            </article>
+            )}
           </div>
         )}
       </section>
