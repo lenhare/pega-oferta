@@ -104,3 +104,17 @@ export function lerPostsDaPrevia(html: string): PostTelegram[] {
   }
   return posts.sort((a, b) => a.id - b.id);
 }
+
+/** Nome do canal exibido na previa (meta og:title), ou vazio se nao achar. */
+export function extrairTituloCanalDaPrevia(html: string): string {
+  const m =
+    html.match(/<meta\s+property="og:title"\s+content="([^"]+)"/i) ||
+    html.match(/<meta\s+content="([^"]+)"\s+property="og:title"/i) ||
+    html.match(/<div class="tgme_channel_info_header_title"[^>]*>([\s\S]*?)<\/div>/i);
+  if (!m?.[1]) return "";
+  const limpo = decodificar(m[1].replace(/<[^>]+>/g, ""))
+    .replace(/\s*–\s*Telegram\s*$/i, "")
+    .replace(/\s+/g, " ")
+    .trim();
+  return limpo.slice(0, 80);
+}

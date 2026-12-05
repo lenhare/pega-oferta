@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, type Fonte } from "@/lib/db";
 import { coletarFonteRss, type ResultadoColeta } from "@/lib/coletor";
+import { sincronizarBotTelegram, temGrupoBotEspelhadoAtivo } from "@/lib/telegram-espelho";
 
 export const dynamic = "force-dynamic";
 
@@ -41,7 +42,7 @@ export async function POST(req: Request) {
       : db.prepare("SELECT * FROM fontes WHERE tipo = 'rss' AND ativa = 1").all()
   ) as unknown as Fonte[];
 
-  if (fontes.length === 0) {
+  if (fontes.length === 0 && (body.fonte_id || !temGrupoBotEspelhadoAtivo())) {
     return NextResponse.json({ resultados: [], novas: 0, duplicadas: 0 });
   }
 
@@ -60,6 +61,19 @@ export async function POST(req: Request) {
         erro: item.reason instanceof Error ? item.reason.message : "Erro inesperado na coleta.",
       };
     });
+
+    if (!body.fonte_id && temGrupoBotEspelhadoAtivo()) {
+      const tg = await sincronizarBotTelegram({ forcar: !body.automatico });
+      resultados.push({
+        fonte_id: "telegram_bot_espelho",
+        fonte_nome: "Espelhamento Telegram (Bot API)",
+        lidas: tg.lidas,
+        novas: tg.novas,
+        duplicadas: tg.duplicadas,
+        filtradas: tg.filtradas,
+        erro: tg.erro,
+      });
+    }
 
     const novas = resultados.reduce((acc, r) => acc + (r.novas || 0), 0);
     const duplicadas = resultados.reduce((acc, r) => acc + (r.duplicadas || 0), 0);

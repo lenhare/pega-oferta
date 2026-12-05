@@ -2,6 +2,7 @@ import { tickPilotoAutomatico } from "./lib/automacao";
 import { getDbGrupos, rodadaDeEnvios } from "./lib/grupos";
 import { autoRefreshCookiesRoutine } from "./lib/playwright-service";
 import { religarLinksSemLoja } from "./lib/religar-links";
+import { sincronizarBotTelegram, temGrupoBotEspelhadoAtivo } from "./lib/telegram-espelho";
 
 // Prepara grupos/nichos e liga as fontes por nicho na primeira vez
 try {
@@ -15,6 +16,7 @@ const g = globalThis as typeof globalThis & {
   __enviosTimer?: ReturnType<typeof setInterval>;
   __linksTimer?: ReturnType<typeof setInterval>;
   __cookiesKeepAliveTimer?: ReturnType<typeof setInterval>;
+  __telegramBotEspelhoTimer?: ReturnType<typeof setInterval>;
 };
 
 // Busca de ofertas: no ritmo que a pessoa configurou
@@ -47,4 +49,13 @@ if (!g.__cookiesKeepAliveTimer) {
   g.__cookiesKeepAliveTimer = setInterval(() => {
     autoRefreshCookiesRoutine().catch(() => {});
   }, 5 * 60_000);
+}
+
+// Espelhamento de grupos do Telegram via Bot API em tempo quase real (so consulta se houver grupo ativo)
+if (!g.__telegramBotEspelhoTimer) {
+  g.__telegramBotEspelhoTimer = setInterval(() => {
+    if (temGrupoBotEspelhadoAtivo()) {
+      sincronizarBotTelegram().catch(() => {});
+    }
+  }, 20_000);
 }

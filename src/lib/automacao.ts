@@ -2,6 +2,7 @@ import { gerarId, getConfigOperacao, type Fonte, type Marca } from "./db";
 import { getDbV4, getConfigAutomacao, registrarLogAutomacao, type MonitorPreco } from "./db-v4";
 import { registrarPrecoHistorico } from "./db-v3";
 import { coletarFonteRss } from "./coletor";
+import { sincronizarBotTelegram, temGrupoBotEspelhadoAtivo } from "./telegram-espelho";
 import { dispararOferta } from "./disparador";
 import { triarTodos } from "./grupos";
 import { extrairMetadadosUrl } from "./scraper-og";
@@ -141,6 +142,18 @@ export async function executarCicloAutomacao(forcar = false) {
       notas.push(`RSS: +${ofertasColetadas}`);
     } catch {
       notas.push("RSS: erro na coleta");
+    }
+  }
+
+  if (temGrupoBotEspelhadoAtivo()) {
+    try {
+      const tg = await sincronizarBotTelegram();
+      if (tg.novas > 0) {
+        ofertasColetadas += tg.novas;
+        notas.push(`Telegram Bot: +${tg.novas}`);
+      }
+    } catch {
+      notas.push("Telegram Bot: erro na coleta");
     }
   }
 
