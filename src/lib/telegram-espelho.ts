@@ -1,6 +1,6 @@
 import { gerarId, getDb, type Conexao, type Marca } from "./db";
 import { parsearTextoOferta } from "./parser";
-import { ehLojaOficial } from "./afiliado";
+import { ehLojaOficial, ehPaginaDeProduto } from "./afiliado";
 import { jaExisteRecente, passaNosFiltros, reservarDedup } from "./coletor";
 import { registrarCupomAutomatico } from "./scraper-og";
 import { registrarPrecoHistorico } from "./db-v3";
@@ -434,7 +434,7 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
 
       res.lidas++;
       const oferta = await parsearTextoOferta(texto, marca);
-      if (oferta.preco <= 0 && !oferta.cupom) {
+      if (oferta.preco <= 0 && !oferta.cupom && !ehPaginaDeProduto(oferta.url_original)) {
         res.filtradas++;
         continue;
       }

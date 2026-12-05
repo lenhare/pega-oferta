@@ -9,6 +9,7 @@ import {
   converterLinkAfiliado,
   desencurtarUrl,
   ehVitrineML,
+  ehPaginaDeProduto,
   produtoDaVitrineML,
   linkCurtoShopee,
   detectarLoja,
@@ -747,8 +748,8 @@ async function coletarTelegramPublico(fonte: Fonte, marca: Marca, canal: string)
 
     for (const post of novos) {
       const oferta = await parsearTextoOferta(post.texto, marca);
-      // Recado, enquete, sorteio: sem preco e sem cupom nao e oferta
-      if (oferta.preco <= 0 && !oferta.cupom) {
+      // Recado, enquete, sorteio: sem preco, sem cupom e sem link direto de produto nao e oferta
+      if (oferta.preco <= 0 && !oferta.cupom && !ehPaginaDeProduto(oferta.url_original)) {
         res.filtradas++;
         continue;
       }
@@ -775,7 +776,8 @@ async function coletarTelegramPublico(fonte: Fonte, marca: Marca, canal: string)
           oferta.cupom,
           oferta.url_original,
           oferta.url_afiliado,
-          oferta.imagem_url || post.foto,
+          // Usa sempre a imagem do produto extraida da loja (nunca a foto do post do canal, que pode ser arte personalizada)
+          oferta.imagem_url,
           oferta.hash_dedup,
           fonte.nome,
           post.texto.slice(0, 2000),
@@ -897,7 +899,7 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
       const textoCombinado = `${titulo}\n${descricao}`;
       const { preco, precoAntigo, descontoPct } = extrairPrecos(textoCombinado);
       const cupom = extrairCupom(textoCombinado);
-      let imagem = extrairImagemXml(bloco);
+      const imagemXml = extrairImagemXml(bloco);
 
       // Noticia nao e oferta: sem preco e sem cupom nao entra na fila
       if (preco <= 0 && !cupom) {
@@ -911,10 +913,6 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
       }
 
       const urlExpandida = await desencurtarUrl(link);
-      if (!imagem) {
-        const meta = await extrairMetadadosUrl(urlExpandida);
-        imagem = meta.imagemUrl;
-      }
       const hashDedup = extrairHashDedup(urlExpandida, titulo);
 
       if (jaExisteRecente(hashDedup, titulo, urlExpandida)) {
@@ -931,6 +929,9 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
         continue;
       }
       const lojaFinal = conv.loja;
+      // Prioriza a imagem oficial do produto na loja; usa imagem do feed apenas se a loja nao retornar
+      const meta = await extrairMetadadosUrl(urlExpandida, marca.id);
+      const imagem = meta.imagemUrl || imagemXml;
 
       const pubDate = extrairTagXml(bloco, "pubDate") || extrairTagXml(bloco, "updated");
       const criadoEm =

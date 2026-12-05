@@ -60,6 +60,25 @@ test("extrairMetadadosDeHtml extrai foto, titulo e precos do Mercado Livre", () 
   assert.equal(m.precoAntigo, 1049);
 });
 
+test("extrairMetadadosDeHtml extrai preco do og:title na previa social do Mercado Livre", () => {
+  const html = `
+    <html>
+      <head>
+        <meta property="og:image" content="https://http2.mlstatic.com/D_NQ_NP_123456-MLA99999_O.webp" />
+        <meta property="og:title" content="Headset Gamer Nubwo U3 - R$ 149,90" />
+      </head>
+      <body></body>
+    </html>
+  `;
+  const m = extrairMetadadosDeHtml(
+    html,
+    "https://www.mercadolivre.com.br/headset-gamer-nubwo-u3-fone-3d-estereo-ouvido-para-pc-ps4/up/MLBU3328876806"
+  );
+  assert.equal(m.imagemUrl, "https://http2.mlstatic.com/D_NQ_NP_123456-MLA99999_O.webp");
+  assert.equal(m.tituloPagina, "Headset Gamer Nubwo U3");
+  assert.equal(m.precoAtual, 149.9);
+});
+
 test("extrairMetadadosDeHtml ignora titulos genericos de bloqueio/verificacao", () => {
   const htmlML = `<html><head><title>Mercado Libre</title></head><body></body></html>`;
   const mML = extrairMetadadosDeHtml(htmlML, "https://www.mercadolivre.com.br/gz/account-verification");
@@ -121,6 +140,12 @@ test("extrairTituloDoSlugUrl e parseNumeroPreco funcionam corretamente", () => {
       "https://www.mercadolivre.com.br/celular-smartphone-samsung-a07-4g/p/MLB55034955"
     ),
     "Celular smartphone samsung a07 4g"
+  );
+  assert.equal(
+    extrairTituloDoSlugUrl(
+      "https://www.mercadolivre.com.br/headset-gamer-nubwo-u3-fone-3d-estereo-ouvido-para-pc-ps4/up/MLBU3328876806"
+    ),
+    "Headset gamer nubwo u3 fone 3d estereo ouvido para pc ps4"
   );
   assert.equal(parseNumeroPreco("1.299,90"), 1299.9);
   assert.equal(parseNumeroPreco("1.049"), 1049);

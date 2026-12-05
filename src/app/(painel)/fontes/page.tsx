@@ -339,13 +339,31 @@ export default function FontesPage() {
     }
 
     if (resCfg && resCfg.ok) {
-      const dc = (await resCfg.json()) as { config?: { awin_api_token?: string } };
+      const dc = (await resCfg.json()) as {
+        config?: { awin_api_token?: string; modo_operacao?: "rataria" | "oficial" };
+      };
       if (dc.config?.awin_api_token) {
         setAwinToken(dc.config.awin_api_token);
         setAwinConectada(true);
       }
+      if (dc.config?.modo_operacao === "oficial" || dc.config?.modo_operacao === "rataria") {
+        setModoOperacao(dc.config.modo_operacao);
+      }
     }
   }, []);
+
+  async function alternarModoOperacao(modo: "rataria" | "oficial") {
+    setModoOperacao(modo);
+    try {
+      await fetch("/api/config", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ modo_operacao: modo }),
+      });
+    } catch {
+      /* mantem selecao na tela mesmo se houver falha momentanea */
+    }
+  }
 
   useEffect(() => {
     carregar();
@@ -789,7 +807,7 @@ export default function FontesPage() {
           {/* MODO RATARIA */}
           <button
             type="button"
-            onClick={() => setModoOperacao("rataria")}
+            onClick={() => alternarModoOperacao("rataria")}
             className={`group flex items-start gap-4 rounded-[18px] p-6 text-left transition ${
               modoOperacao === "rataria"
                 ? "border-[3px] border-fogo bg-fogo/[0.06] shadow-[var(--sombra-card)]"
@@ -821,7 +839,7 @@ export default function FontesPage() {
           {/* MODO OFICIAL */}
           <button
             type="button"
-            onClick={() => setModoOperacao("oficial")}
+            onClick={() => alternarModoOperacao("oficial")}
             className={`group flex items-start gap-4 rounded-[18px] p-6 text-left transition ${
               modoOperacao === "oficial"
                 ? "border-[3px] border-fogo bg-fogo/[0.06] shadow-[var(--sombra-card)]"

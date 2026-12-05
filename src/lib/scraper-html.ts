@@ -109,7 +109,7 @@ export function extrairTituloDoSlugUrl(url: string): string {
     let slug = "";
 
     if (/mercadoli[vb]re/.test(host)) {
-      const mCat = u.pathname.match(/^\/([^/]+)\/p\/MLB\d+/i);
+      const mCat = u.pathname.match(/^\/([^/]+)\/(?:p|up)\/MLBU?\d+/i);
       const mItem = u.pathname.match(/^\/MLB-\d+-([^/]+?)(?:-[_-]JM)?$/i);
       slug = mCat?.[1] || mItem?.[1] || "";
     } else if (/amazon\./.test(host)) {
@@ -347,6 +347,34 @@ function extrairMercadoLivreDeHtml(html: string): Partial<MetadadosProduto> {
       if (p >= 1 && p <= 200_000) out.precoAtual = p;
     }
   }
+  if (!out.precoAtual) {
+    // Paginas /up/MLBU ou mobile podem trazer o preco no bloco principal sem __second-line ou em meta og:title / og:description
+    const mainPrice = html.match(
+      /ui-pdp-price__main-container[\s\S]{0,1200}?andes-money-amount(?!\s*andes-money-amount--previous)[^>]*>[\s\S]{0,400}?andes-money-amount__fraction[^>]*>([\d.]+)<(?:[\s\S]{0,200}?andes-money-amount__cents[^>]*>(\d{2})<)?/i
+    );
+    if (mainPrice) {
+      const p = parseNumeroPreco(mainPrice[2] ? `${mainPrice[1]},${mainPrice[2]}` : mainPrice[1]);
+      if (p >= 1 && p <= 200_000) out.precoAtual = p;
+    }
+  }
+  if (!out.precoAtual) {
+    const metasTexto = [
+      extrairMetaConteudo(html, "property", "og:title"),
+      extrairMetaConteudo(html, "name", "twitter:title"),
+      extrairMetaConteudo(html, "property", "og:description"),
+      extrairMetaConteudo(html, "name", "description"),
+    ];
+    for (const txt of metasTexto) {
+      const m = txt.match(/R\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{2})?|\d+(?:,\d{2})?)/i);
+      if (m?.[1]) {
+        const p = parseNumeroPreco(m[1]);
+        if (p >= 1 && p <= 200_000) {
+          out.precoAtual = p;
+          break;
+        }
+      }
+    }
+  }
 
   // Preco antigo: prioriza o bloco principal do produto (.ui-pdp-price) para nao pegar de carrossel/relacionados
   const prev =
@@ -455,10 +483,14 @@ export function extrairMetadadosDeHtml(html: string, url = ""): MetadadosProduto
   // 3. Preco atual
   let precoAtual = especifico.precoAtual || ld.precoAtual || 0;
   if (!precoAtual) {
+    const ogTitulo = extrairMetaConteudo(html, "property", "og:title");
+    const ogDesc = extrairMetaConteudo(html, "property", "og:description");
     const candidatos = [
       extrairMetaConteudo(html, "property", "product:price:amount"),
       extrairMetaConteudo(html, "property", "og:price:amount"),
       extrairMetaConteudo(html, "itemprop", "price"),
+      ogTitulo.match(/R\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{2})?|\d+(?:,\d{2})?)/i)?.[1] || "",
+      ogDesc.match(/R\$\s*(\d{1,3}(?:\.\d{3})*(?:,\d{2})?|\d+(?:,\d{2})?)/i)?.[1] || "",
       html.match(/"(?:lowPrice|price)"\s*:\s*"?(\d+(?:[.,]\d{1,2})?)"?/i)?.[1] || "",
       html.match(/R\$\s*(\d{1,3}(?:\.\d{3})*,\d{2})/i)?.[1] || "",
     ];

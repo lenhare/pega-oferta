@@ -97,6 +97,7 @@ export interface ConfigOperacao {
   arroba_marca: string;
   logo_data_url: string;
   awin_api_token: string;
+  modo_operacao: "rataria" | "oficial";
 }
 
 const DEFAULT_CONFIG: ConfigOperacao = {
@@ -112,6 +113,7 @@ const DEFAULT_CONFIG: ConfigOperacao = {
   arroba_marca: "@pegaoferta",
   logo_data_url: "",
   awin_api_token: "",
+  modo_operacao: "rataria",
 };
 
 let dbInstance: DatabaseSync | null = null;
@@ -264,6 +266,7 @@ export function getConfigOperacao(): ConfigOperacao {
     arroba_marca: map.get("arroba_marca") ?? DEFAULT_CONFIG.arroba_marca,
     logo_data_url: map.get("logo_data_url") ?? DEFAULT_CONFIG.logo_data_url,
     awin_api_token: map.get("awin_api_token") ?? DEFAULT_CONFIG.awin_api_token,
+    modo_operacao: map.get("modo_operacao") === "oficial" ? "oficial" : DEFAULT_CONFIG.modo_operacao,
   };
 }
 
@@ -301,6 +304,10 @@ export function salvarConfigOperacao(parcial: Partial<ConfigOperacao>): ConfigOp
     arroba_marca: texto("arroba_marca"),
     logo_data_url: texto("logo_data_url"),
     awin_api_token: texto("awin_api_token"),
+    modo_operacao:
+      p.modo_operacao === "oficial" || p.modo_operacao === "rataria"
+        ? p.modo_operacao
+        : atual.modo_operacao,
   };
   const stmt = db.prepare(
     "INSERT INTO configuracoes (chave, valor) VALUES (?, ?) ON CONFLICT(chave) DO UPDATE SET valor = excluded.valor"

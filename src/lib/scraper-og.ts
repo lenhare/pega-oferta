@@ -234,7 +234,9 @@ export async function extrairMetadadosUrl(
   const cookie =
     loja === "amazon" && config.amazon_cookie
       ? normalizarCookieHeader(config.amazon_cookie)
-      : "";
+      : loja === "mercadolivre" && config.mercado_livre_cookie
+        ? normalizarCookieHeader(config.mercado_livre_cookie)
+        : "";
 
   const headers = getPlatformHeaders(platform, config, {
     cookie: cookie || undefined,
@@ -248,8 +250,11 @@ export async function extrairMetadadosUrl(
     meta = mesclarMetadados(meta, extrairMetadadosDeHtml(resp.html, resp.finalUrl));
   }
 
-  // 2b. Amazon: se faltou foto ou preco com Chrome UA (ex.: 503 ou pagina reduzida), tenta UA de previa social
-  if (loja === "amazon" && (!meta.imagemUrl || !meta.precoAtual)) {
+  // 2b. Se faltou foto ou preco com Chrome UA (ex.: 503 ou verificacao de conta), tenta UA de previa social
+  const tentarSocial =
+    (loja === "amazon" || loja === "mercadolivre" || loja === "aliexpress") &&
+    (!meta.imagemUrl || !meta.precoAtual);
+  if (tentarSocial) {
     const respSocial = await buscarHtmlComHeaders(
       urlStr,
       {
@@ -264,8 +269,8 @@ export async function extrairMetadadosUrl(
     }
   }
 
-  // 3. Fallback via Playwright se faltou imagem ou (titulo e preco)
-  const incompleto = !meta.imagemUrl || (!meta.tituloPagina && !meta.precoAtual);
+  // 3. Fallback via Playwright se faltou imagem, titulo ou preco
+  const incompleto = !meta.imagemUrl || !meta.tituloPagina || !meta.precoAtual;
   if (incompleto && (loja === "mercadolivre" || loja === "shopee" || loja === "aliexpress" || loja === "amazon")) {
     const pwMeta = await extrairViaPlaywright(urlStr, loja, marcaId);
     meta = mesclarMetadados(meta, pwMeta);
