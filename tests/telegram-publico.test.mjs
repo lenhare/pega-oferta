@@ -64,3 +64,14 @@ test("link cortado com reticencias vira o endereco completo", () => {
 test("link que nao e http fica so com o texto", () => {
   assert.equal(htmlParaTexto('Fale com <a href="tg://resolve?domain=x">o suporte</a>'), "Fale com o suporte");
 });
+
+test("extrai link de botao inline na previa publica do Telegram", () => {
+  const html = post(
+    99,
+    "🔥 Controle Pro por R$ 299",
+    `<div class="tgme_widget_message_inline_keyboard"><a class="tgme_widget_message_inline_button url_button" href="https://bit.ly/3ofertaXYZ" target="_blank">Pegar oferta</a></div>`
+  );
+  const posts = lerPostsDaPrevia(html);
+  assert.equal(posts.length, 1);
+  assert.equal(posts[0].texto, "🔥 Controle Pro por R$ 299\nhttps://bit.ly/3ofertaXYZ");
+});

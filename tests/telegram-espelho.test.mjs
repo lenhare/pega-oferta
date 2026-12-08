@@ -58,3 +58,16 @@ test("extrai titulo do canal da previa publica (og:title)", () => {
   const html = `<html><head><meta property="og:title" content="Ofertas Tech &amp; Games – Telegram" /></head></html>`;
   assert.equal(extrairTituloCanalDaPrevia(html), "Ofertas Tech & Games");
 });
+
+test("extrai links de botoes inline (reply_markup.inline_keyboard)", () => {
+  const msg = {
+    text: "Nintendo Switch 2 por R$ 2.999",
+    reply_markup: {
+      inline_keyboard: [[{ text: "Pegar oferta", url: "https://descpromo.com/r/xpmKYk" }]],
+    },
+  };
+  assert.equal(
+    extrairTextoDeMensagemTelegram(msg),
+    "Nintendo Switch 2 por R$ 2.999\nhttps://descpromo.com/r/xpmKYk"
+  );
+});

@@ -10,18 +10,26 @@ export interface TelegramMessageEntity {
   url?: string;
 }
 
+export interface TelegramInlineKeyboardButton {
+  text?: string;
+  url?: string;
+}
+
 export interface TelegramBotMessageLike {
   text?: string;
   caption?: string;
   entities?: TelegramMessageEntity[];
   caption_entities?: TelegramMessageEntity[];
+  reply_markup?: {
+    inline_keyboard?: TelegramInlineKeyboardButton[][];
+  };
   date?: number;
 }
 
 /**
  * Extrai o texto completo de uma mensagem do Telegram (text ou caption)
- * e acrescenta URLs escondidas em links clicaveis (entidades `text_link`),
- * evitando duplicar links que ja aparecem no texto.
+ * e acrescenta URLs escondidas em links clicaveis (entidades `text_link`)
+ * e botoes inline (`reply_markup.inline_keyboard`), evitando duplicar links.
  */
 export function extrairTextoDeMensagemTelegram(msg: TelegramBotMessageLike | null | undefined): string {
   if (!msg) return "";
@@ -29,8 +37,9 @@ export function extrairTextoDeMensagemTelegram(msg: TelegramBotMessageLike | nul
   const usandoTexto = texto.length > 0;
   const base = usandoTexto ? texto : (msg.caption || "").trim();
   const entities = usandoTexto ? msg.entities : msg.caption_entities;
+  const keyboard = msg.reply_markup?.inline_keyboard;
 
-  if (!base && (!entities || entities.length === 0)) return "";
+  if (!base && (!entities || entities.length === 0) && (!keyboard || keyboard.length === 0)) return "";
 
   const extras: string[] = [];
   if (Array.isArray(entities)) {
@@ -40,6 +49,19 @@ export function extrairTextoDeMensagemTelegram(msg: TelegramBotMessageLike | nul
       if (!/^https?:\/\//i.test(url)) continue;
       if (!base.includes(url) && !extras.includes(url)) {
         extras.push(url);
+      }
+    }
+  }
+  if (Array.isArray(keyboard)) {
+    for (const linha of keyboard) {
+      if (!Array.isArray(linha)) continue;
+      for (const btn of linha) {
+        if (typeof btn?.url !== "string") continue;
+        const url = btn.url.trim();
+        if (!/^https?:\/\//i.test(url)) continue;
+        if (!base.includes(url) && !extras.includes(url)) {
+          extras.push(url);
+        }
       }
     }
   }

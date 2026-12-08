@@ -215,22 +215,40 @@ function guardarNoHistorico(item: MsgCache) {
 }
 
 function extrairTextoMsg(msg: { message?: Record<string, unknown> | null }): string {
-  const m = msg.message as
+  let raw = msg.message as Record<string, unknown> | null | undefined;
+  // Desembrulha mensagens temporarias, visualizacao unica ou com legenda em documento
+  for (let i = 0; i < 4 && raw; i++) {
+    const envolto =
+      (raw.ephemeralMessage as { message?: Record<string, unknown> } | undefined)?.message ||
+      (raw.viewOnceMessage as { message?: Record<string, unknown> } | undefined)?.message ||
+      (raw.viewOnceMessageV2 as { message?: Record<string, unknown> } | undefined)?.message ||
+      (raw.documentWithCaptionMessage as { message?: Record<string, unknown> } | undefined)?.message;
+    if (!envolto) break;
+    raw = envolto;
+  }
+  const m = raw as
     | {
         conversation?: string;
-        extendedTextMessage?: { text?: string };
+        extendedTextMessage?: { text?: string; canonicalUrl?: string; matchedText?: string };
         imageMessage?: { caption?: string };
         videoMessage?: { caption?: string };
+        documentMessage?: { caption?: string };
       }
     | null
     | undefined;
-  return (
+  const base = (
     m?.conversation ||
     m?.extendedTextMessage?.text ||
     m?.imageMessage?.caption ||
     m?.videoMessage?.caption ||
+    m?.documentMessage?.caption ||
     ""
   ).trim();
+  const extraUrl = (m?.extendedTextMessage?.canonicalUrl || m?.extendedTextMessage?.matchedText || "").trim();
+  if (extraUrl && /^https?:\/\//i.test(extraUrl) && !base.includes(extraUrl)) {
+    return base ? `${base}\n${extraUrl}` : extraUrl;
+  }
+  return base;
 }
 
 function extrairTimestampMs(raw: unknown): number {
@@ -280,7 +298,10 @@ async function processarMensagemGrupoEspelhado(item: MsgCache) {
     }).catch(() => {});
   }
 
-  const temLink = /https?:\/\//i.test(texto);
+  // Aceita tanto links com http(s):// quanto encurtadores personalizados sem esquema (ex.: bit.ly/abc, descpromo.com/r/abc)
+  const temLink =
+    /https?:\/\//i.test(texto) ||
+    /(?:^|[\s(*_~\[])(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,15}\/[^\s<>()]+/i.test(texto);
   const temPistaCupom =
     /(?:cupom|cupons|c[oó]digo|desconto|off\b|meli|shopee|amazon|aliexpress)/i.test(texto) ||
     /\b[A-Z]{3,}[0-9]{1,}[A-Z0-9]*\b/.test(texto);

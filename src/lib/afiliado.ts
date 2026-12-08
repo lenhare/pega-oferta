@@ -1,5 +1,12 @@
 import crypto from "node:crypto";
 import { EnderecoBloqueado, fetchSeguro } from "./rede-segura";
+import {
+  destinoEmQueryParam,
+  deveTentarPlaywright,
+  extrairUrlHeaderRefresh,
+  produtoUnicoNoHtml,
+  proximoPuloNoHtml,
+} from "./encurtador-html";
 import type { Marca } from "./db";
 
 export type LojaDetectada =
@@ -147,73 +154,86 @@ export function chegouNaLoja(url: string): boolean {
   return true;
 }
 
-async function abrir(url: string): Promise<{ status: number; local: string; html: string } | null> {
+function extrairSetCookies(headers: Headers): string[] {
+  const h = headers as Headers & { getSetCookie?: () => string[] };
+  if (typeof h.getSetCookie === "function") {
+    return h.getSetCookie();
+  }
+  const single = headers.get("set-cookie");
+  return single ? [single] : [];
+}
+
+function guardarCookiesDoHost(cookiesPorHost: Map<string, Map<string, string>>, url: string, headers: Headers) {
+  const host = hostDoLink(url);
+  if (!host) return;
+  const setCookies = extrairSetCookies(headers);
+  if (setCookies.length === 0) return;
+  let jar = cookiesPorHost.get(host);
+  if (!jar) {
+    jar = new Map<string, string>();
+    cookiesPorHost.set(host, jar);
+  }
+  for (const linha of setCookies) {
+    const par = linha.split(";")[0]?.trim() || "";
+    const eq = par.indexOf("=");
+    if (eq > 0) {
+      jar.set(par.slice(0, eq).trim(), par.slice(eq + 1).trim());
+    }
+  }
+}
+
+function headerCookieDoHost(cookiesPorHost: Map<string, Map<string, string>>, url: string): string {
+  const jar = cookiesPorHost.get(hostDoLink(url));
+  if (!jar || jar.size === 0) return "";
+  return Array.from(jar.entries())
+    .map(([k, v]) => `${k}=${v}`)
+    .join("; ");
+}
+
+async function abrir(
+  url: string,
+  cookiesPorHost?: Map<string, Map<string, string>>
+): Promise<{ status: number; local: string; refresh: string; html: string } | null> {
   for (let tentativa = 0; tentativa < 2; tentativa++) {
     try {
       const controller = new AbortController();
       const timer = setTimeout(() => controller.abort(), 10000);
+      const headers: Record<string, string> = {
+        "User-Agent": UA_EXPANDIR,
+        "Accept-Language": "pt-BR,pt;q=0.9,en-US;q=0.8,en;q=0.7",
+        Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
+        "Upgrade-Insecure-Requests": "1",
+        "Sec-Fetch-Dest": "document",
+        "Sec-Fetch-Mode": "navigate",
+        "Sec-Fetch-Site": "none",
+      };
+      const cookieHeader = cookiesPorHost ? headerCookieDoHost(cookiesPorHost, url) : "";
+      if (cookieHeader) headers.Cookie = cookieHeader;
+
       const res = await fetchSeguro(url, {
         method: "GET",
         redirect: "manual",
         signal: controller.signal,
-        headers: { "User-Agent": UA_EXPANDIR, "Accept-Language": "pt-BR,pt;q=0.9", Accept: "text/html,*/*" },
+        headers,
       });
+      if (cookiesPorHost) guardarCookiesDoHost(cookiesPorHost, url, res.headers);
+      const local = res.headers.get("location") || "";
+      const refresh = res.headers.get("refresh") || "";
+      const ct = (res.headers.get("content-type") || "").toLowerCase();
       let html = "";
-      if (res.status < 300 && (res.headers.get("content-type") || "").includes("html")) {
+      if (res.status < 300 && (!ct || ct.includes("html") || ct.includes("xhtml"))) {
         html = (await res.text()).slice(0, 1_500_000);
+      } else {
+        await res.body?.cancel().catch(() => {});
       }
       clearTimeout(timer);
-      return { status: res.status, local: res.headers.get("location") || "", html };
+      return { status: res.status, local, refresh, html };
     } catch (e) {
       if (e instanceof EnderecoBloqueado) return null;
       /* tenta mais uma vez */
     }
   }
   return null;
-}
-
-/** Proximo pulo escondido no HTML: meta refresh, location.href em JS, ou canonical/og:url da loja. */
-function proximoPuloNoHtml(html: string, base: string): string | null {
-  const absoluto = (v: string) => {
-    try {
-      return new URL(v.replace(/&amp;/g, "&").replace(/\\\//g, "/"), base).toString();
-    } catch {
-      return null;
-    }
-  };
-  const refresh = html.match(/<meta[^>]+http-equiv=["']?refresh["']?[^>]+content=["'][^"']*url=([^"'>\s]+)/i);
-  if (refresh) return absoluto(refresh[1]);
-  const js = html.match(/(?:window\.|document\.)?location(?:\.href)?\s*(?:=|\.replace\(|\.assign\()\s*["']([^"']+)["']/i);
-  if (js && /^https?:|^\//i.test(js[1])) return absoluto(js[1]);
-  for (const re of [
-    /<link[^>]+rel=["']canonical["'][^>]+href=["']([^"']+)["']/i,
-    /<meta[^>]+property=["']og:url["'][^>]+content=["']([^"']+)["']/i,
-  ]) {
-    const m = html.match(re);
-    const u = m && absoluto(m[1]);
-    if (u && hostDeLoja(hostDoLink(u))) return u;
-  }
-  return null;
-}
-
-/** Pagina intermediaria (agregador, encurtador com botao) com UM produto de loja dentro: pega ele. */
-function produtoUnicoNoHtml(html: string): string | null {
-  const texto = html.replace(/\\u002F/gi, "/").replace(/\\\//g, "/").replace(/&amp;/g, "&");
-  const achados = new Map<string, string>();
-  const padroes: Array<[RegExp, (m: RegExpMatchArray) => [string, string]]> = [
-    [/https?:\/\/(?:www\.)?amazon\.com\.br\/(?:[^"'\s<>]*\/)?(?:dp|gp\/product)\/([A-Z0-9]{10})/gi, (m) => [`amz:${m[1].toUpperCase()}`, `https://www.amazon.com.br/dp/${m[1].toUpperCase()}`]],
-    [/https?:\/\/(?:www\.)?mercadolivre\.com\.br\/[^"'\s<>?#]*\/(?:p|up)\/(MLBU?\d+)/gi, (m) => [`ml:${m[1]}`, m[0]]],
-    [/https?:\/\/produto\.mercadolivre\.com\.br\/(MLB-\d+)[^"'\s<>?#]*/gi, (m) => [`ml:${m[1]}`, m[0]]],
-    [/https?:\/\/(?:www\.)?shopee\.com\.br\/[^"'\s<>?#]*-i\.(\d+)\.(\d+)/gi, (m) => [`shp:${m[2]}`, m[0]]],
-    [/https?:\/\/(?:[a-z]{2,3}\.)?aliexpress\.com\/item\/(\d+)\.html/gi, (m) => [`ali:${m[1]}`, m[0]]],
-  ];
-  for (const [re, f] of padroes) {
-    for (const m of texto.matchAll(re)) {
-      const [chave, url] = f(m);
-      if (!achados.has(chave)) achados.set(chave, url);
-    }
-  }
-  return achados.size === 1 ? Array.from(achados.values())[0] : null;
 }
 
 /**
@@ -240,22 +260,33 @@ export async function produtoDaVitrineML(urlVitrine: string): Promise<string | n
   return r?.html ? produtoDoHtmlDaVitrineML(r.html) : null;
 }
 
-/**
- * Do link que chegou (encurtador de qualquer tipo, redirecionador, vitrine, link de afiliado de
- * outra pessoa) ate a pagina da loja. Nao depende de lista de encurtadores: segue pulo a pulo
- * qualquer link que ainda nao seja a loja (ate 10 pulos) e para assim que chega nela.
- * Se nao chegar na loja, devolve o ultimo endereco (e a oferta cai em "Sem link oficial de loja").
- */
-export async function desencurtarUrl(urlInicial: string): Promise<string> {
-  let atual = urlInicial.trim();
-  if (!/^https?:\/\//i.test(atual)) return atual;
-  const vistos = new Set<string>();
-  for (let pulo = 0; pulo < 10; pulo++) {
-    if (chegouNaLoja(atual)) return atual;
-    if (vistos.has(atual)) return atual;
+async function seguirPorHttp(
+  urlInicial: string,
+  vistos: Set<string>,
+  cookiesPorHost: Map<string, Map<string, string>>
+): Promise<{ atual: string; ultimoStatus: number; ultimoHtml: string }> {
+  let atual = urlInicial;
+  let ultimoStatus = 0;
+  let ultimoHtml = "";
+
+  for (let pulo = 0; pulo < 12; pulo++) {
+    if (chegouNaLoja(atual)) return { atual, ultimoStatus, ultimoHtml };
+    if (vistos.has(atual)) return { atual, ultimoStatus, ultimoHtml };
     vistos.add(atual);
-    const r = await abrir(atual);
-    if (!r) return atual;
+
+    const r = await abrir(atual, cookiesPorHost);
+    if (!r) {
+      const porQuery = destinoEmQueryParam(atual);
+      if (porQuery && !vistos.has(porQuery)) {
+        atual = porQuery;
+        continue;
+      }
+      return { atual, ultimoStatus: 0, ultimoHtml: "" };
+    }
+
+    ultimoStatus = r.status;
+    ultimoHtml = r.html;
+
     if (r.status >= 300 && r.status < 400 && r.local) {
       try {
         let proximo = new URL(r.local, atual).toString();
@@ -266,17 +297,71 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
         }
         atual = proximo;
       } catch {
-        return atual;
+        return { atual, ultimoStatus, ultimoHtml };
       }
       continue;
     }
-    if (ehVitrineML(atual)) return produtoDoHtmlDaVitrineML(r.html) || atual;
-    if (!r.html) return atual;
-    const proximo = proximoPuloNoHtml(r.html, atual) || produtoUnicoNoHtml(r.html);
-    if (!proximo || proximo === atual) return atual;
+
+    if (r.refresh) {
+      const viaRefresh = extrairUrlHeaderRefresh(r.refresh, atual);
+      if (viaRefresh && !vistos.has(viaRefresh)) {
+        atual = viaRefresh;
+        continue;
+      }
+    }
+
+    if (ehVitrineML(atual)) {
+      const prod = produtoDoHtmlDaVitrineML(r.html);
+      return { atual: prod || atual, ultimoStatus, ultimoHtml };
+    }
+
+    const proximo =
+      (r.html ? proximoPuloNoHtml(r.html, atual) || produtoUnicoNoHtml(r.html) : null) ||
+      destinoEmQueryParam(atual);
+    if (!proximo || proximo === atual) {
+      return { atual, ultimoStatus, ultimoHtml };
+    }
     atual = proximo;
   }
-  return atual;
+
+  return { atual, ultimoStatus, ultimoHtml };
+}
+
+/**
+ * Do link que chegou (encurtador de qualquer tipo, redirecionador, vitrine, link de afiliado de
+ * outra pessoa) ate a pagina da loja. Nao depende de lista de encurtadores: segue pulo a pulo
+ * qualquer link que ainda nao seja a loja (ate 12 pulos) e para assim que chega nela.
+ * Se um encurtador personalizado bloquear fetch (Cloudflare/WAF/JS), tenta fallback via Playwright.
+ * Se nao chegar na loja, devolve o ultimo endereco (e a oferta cai em "Sem link oficial de loja").
+ */
+export async function desencurtarUrl(urlInicial: string): Promise<string> {
+  const inicial = urlInicial.trim();
+  if (!/^https?:\/\//i.test(inicial)) return inicial;
+
+  const vistos = new Set<string>();
+  const cookiesPorHost = new Map<string, Map<string, string>>();
+  const passo1 = await seguirPorHttp(inicial, vistos, cookiesPorHost);
+
+  if (chegouNaLoja(passo1.atual) || ehLojaOficial(detectarLoja(passo1.atual))) {
+    return passo1.atual;
+  }
+
+  // Fallback com navegador headless para encurtadores personalizados protegidos por Cloudflare ou JS
+  if (deveTentarPlaywright(passo1.atual, passo1.ultimoStatus, passo1.ultimoHtml)) {
+    try {
+      const { desencurtarUrlViaPlaywright } = await import("./playwright-service");
+      const viaPw = await desencurtarUrlViaPlaywright(passo1.atual);
+      if (viaPw && viaPw !== passo1.atual) {
+        if (chegouNaLoja(viaPw)) return viaPw;
+        const passo2 = await seguirPorHttp(viaPw, vistos, cookiesPorHost);
+        return passo2.atual;
+      }
+    } catch {
+      /* Playwright indisponivel ou erro de execucao: segue com ultimo endereco */
+    }
+  }
+
+  return passo1.atual;
 }
 
 export function extrairHashDedup(urlStr: string, tituloFallback = ""): string {

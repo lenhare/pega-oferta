@@ -94,7 +94,20 @@ export function lerPostsDaPrevia(html: string): PostTelegram[] {
     if (!Number.isSafeInteger(id) || id <= 0) continue;
     // Texto do proprio post (a citacao de resposta usa outra classe e fica de fora)
     const htmlTexto = bloco.match(/<div class="tgme_widget_message_text js-message_text"[^>]*>([\s\S]*?)<\/div>/)?.[1] || "";
-    const texto = htmlParaTexto(htmlTexto);
+    let texto = htmlParaTexto(htmlTexto);
+    // Links colocados em botoes inline do post (ex.: "Pegar oferta" -> https://bit.ly/... ou https://descpromo.com/...)
+    const urlsBotoes: string[] = [];
+    for (const m of bloco.matchAll(/<a\b[^>]*class="[^"]*tgme_widget_message_inline_button[^"]*"[^>]*href="([^"]+)"/gi)) {
+      const u = decodificar(m[1]).trim();
+      if (/^https?:\/\//i.test(u) && !texto.includes(u) && !urlsBotoes.includes(u)) urlsBotoes.push(u);
+    }
+    for (const m of bloco.matchAll(/<a\b[^>]*href="([^"]+)"[^>]*class="[^"]*tgme_widget_message_inline_button[^"]*"/gi)) {
+      const u = decodificar(m[1]).trim();
+      if (/^https?:\/\//i.test(u) && !texto.includes(u) && !urlsBotoes.includes(u)) urlsBotoes.push(u);
+    }
+    if (urlsBotoes.length > 0) {
+      texto = texto ? `${texto}\n${urlsBotoes.join("\n")}` : urlsBotoes.join("\n");
+    }
     if (!texto) continue;
     const foto = decodificar(
       bloco.match(/tgme_widget_message_photo_wrap[^>]*background-image:url\('([^']+)'\)/)?.[1] || ""

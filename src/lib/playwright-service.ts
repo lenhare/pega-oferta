@@ -8,6 +8,8 @@ import {
   type ConfigAfiliadoApis,
 } from "./afiliado-config";
 import { DEFAULT_USER_AGENT } from "./browser-headers";
+import { produtoUnicoNoHtml, proximoPuloNoHtml } from "./encurtador-html";
+import { urlPublica } from "./rede-segura";
 import {
   extractAndMergeSetCookies,
   formatPlaywrightCookiesToString,
@@ -699,4 +701,110 @@ export async function syncCookiesViaLocalBrowser(
     if (context) await context.close().catch(() => {});
     syncBrowserEmAndamento = false;
   }
+}
+
+const cacheDesencurtarPw = new Map<string, { url: string | null; expiraEm: number }>();
+let filaDesencurtarPw: Promise<unknown> = Promise.resolve();
+
+/**
+ * Fallback com navegador headless para encurtadores personalizados que usam
+ * protecao anti-bot (Cloudflare/WAF) ou redirecionamento por JavaScript complexo.
+ * Valida cada URL com `urlPublica` (protecao SSRF) e serializa execucoes.
+ */
+export async function desencurtarUrlViaPlaywright(urlInicial: string): Promise<string | null> {
+  if (!temPlaywrightDisponivel()) return null;
+  const alvo = (urlInicial || "").trim();
+  if (!/^https?:\/\//i.test(alvo)) return null;
+
+  const agora = Date.now();
+  const cached = cacheDesencurtarPw.get(alvo);
+  if (cached && cached.expiraEm > agora) return cached.url;
+
+  if (!(await urlPublica(alvo))) return null;
+
+  const tarefa = filaDesencurtarPw.then(async (): Promise<string | null> => {
+    const cachedAgora = cacheDesencurtarPw.get(alvo);
+    if (cachedAgora && cachedAgora.expiraEm > Date.now()) return cachedAgora.url;
+
+    let browserInstance: PwBrowser | null = null;
+    let context: PwBrowserContext | null = null;
+    let resultado: string | null = null;
+
+    try {
+      const { browser } = await connectBrowser();
+      browserInstance = browser;
+      context = await browser.newContext({
+        userAgent: DEFAULT_USER_AGENT,
+        viewport: { width: 1280, height: 720 },
+        locale: "pt-BR",
+        timezoneId: "America/Sao_Paulo",
+      });
+
+      const page = await context.newPage();
+      await page.addInitScript(() => {
+        Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+      });
+
+      await page.route("**/*", async (route) => {
+        const req = route.request();
+        const tipo = req.resourceType();
+        if (tipo === "image" || tipo === "media" || tipo === "font" || tipo === "stylesheet") {
+          await route.abort().catch(() => {});
+          return;
+        }
+        const reqUrl = req.url();
+        if (/^https?:\/\//i.test(reqUrl) && !(await urlPublica(reqUrl))) {
+          await route.abort("blockedbyclient").catch(() => {});
+          return;
+        }
+        await route.continue().catch(() => {});
+      });
+
+      await page.goto(alvo, { waitUntil: "domcontentloaded", timeout: 12_000 }).catch(() => {});
+
+      // Aguarda redirecionamentos JS curtos (ex.: setTimeout / SPA router / Cloudflare JS check)
+      const inicioHost = new URL(alvo).hostname.toLowerCase();
+      for (let i = 0; i < 6; i++) {
+        const atualUrl = page.url();
+        if (atualUrl && atualUrl !== alvo && /^https?:\/\//i.test(atualUrl)) {
+          try {
+            const atualHost = new URL(atualUrl).hostname.toLowerCase();
+            if (atualHost !== inicioHost) break;
+          } catch {
+            /* continua */
+          }
+        }
+        await new Promise((r) => setTimeout(r, 500));
+      }
+
+      let finalUrl = page.url();
+      if (finalUrl && /^https?:\/\//i.test(finalUrl) && finalUrl !== alvo) {
+        if (await urlPublica(finalUrl)) resultado = finalUrl;
+      }
+
+      if (!resultado) {
+        const html = await page.content().catch(() => "");
+        const base = finalUrl && /^https?:\/\//i.test(finalUrl) ? finalUrl : alvo;
+        const doHtml = proximoPuloNoHtml(html, base) || produtoUnicoNoHtml(html);
+        if (doHtml && doHtml !== alvo && (await urlPublica(doHtml))) {
+          resultado = doHtml;
+        }
+      }
+    } catch {
+      resultado = null;
+    } finally {
+      if (context) await context.close().catch(() => {});
+      if (browserInstance) await browserInstance.close().catch(() => {});
+    }
+
+    if (cacheDesencurtarPw.size > 200) {
+      const primeiraChave = cacheDesencurtarPw.keys().next().value;
+      if (primeiraChave) cacheDesencurtarPw.delete(primeiraChave);
+    }
+    cacheDesencurtarPw.set(alvo, { url: resultado, expiraEm: Date.now() + 5 * 60_000 });
+    return resultado;
+  });
+
+  filaDesencurtarPw = tarefa.catch(() => null);
+  return tarefa;
 }
