@@ -31,6 +31,7 @@ import {
   Send,
   Share2,
   UserCog,
+  CalendarClock,
   X,
 } from "lucide-react";
 
@@ -368,6 +369,13 @@ export function Sidebar({
             { href: "/fila", label: "Esteira dos grupos", icon: MessageCircle },
             { href: "/fila/redes", label: "Regras das redes", icon: SlidersHorizontal },
           ],
+        },
+        {
+          href: "/agendador",
+          label: "Agendador",
+          icon: CalendarClock,
+          corBg: "var(--sec-grupos-bg)",
+          corFg: "var(--sec-grupos-fg)",
         },
       ],
     },

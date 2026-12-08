@@ -1,3 +1,4 @@
+import { rodarAgendadorPostagens } from "./lib/agendador";
 import { tickPilotoAutomatico } from "./lib/automacao";
 import { getDbGrupos, rodadaDeEnvios } from "./lib/grupos";
 import { autoRefreshCookiesRoutine } from "./lib/playwright-service";
@@ -17,6 +18,7 @@ const g = globalThis as typeof globalThis & {
   __linksTimer?: ReturnType<typeof setInterval>;
   __cookiesKeepAliveTimer?: ReturnType<typeof setInterval>;
   __telegramBotEspelhoTimer?: ReturnType<typeof setInterval>;
+  __agendadorPostagensTimer?: ReturnType<typeof setInterval>;
 };
 
 // Busca de ofertas: no ritmo que a pessoa configurou
@@ -58,4 +60,17 @@ if (!g.__telegramBotEspelhoTimer) {
       sincronizarBotTelegram().catch(() => {});
     }
   }, 20_000);
+}
+
+// Agendador de postagens recorrentes (verifica a cada 30s)
+if (!g.__agendadorPostagensTimer) {
+  g.__agendadorPostagensTimer = setInterval(() => {
+    rodarAgendadorPostagens()
+      .then((r) => {
+        if (r.disparadas || r.expiradas) {
+          console.log(`[agendador] ${r.disparadas} postagem(ns) disparada(s), ${r.expiradas} encerrada(s)`);
+        }
+      })
+      .catch(() => {});
+  }, 30_000);
 }
