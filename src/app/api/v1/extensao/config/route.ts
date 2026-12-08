@@ -49,7 +49,7 @@ export async function GET(req: Request) {
   // 1. Grupos salvos na esteira (grupos_auto)
   try {
     const gruposAuto = db
-      .prepare("SELECT jid, nome, instancia FROM grupos_auto WHERE ativo = 1 AND jid NOT LIKE 'buffer:%' ORDER BY nome ASC")
+      .prepare("SELECT jid, nome, instancia FROM grupos_auto WHERE ativo = 1 AND jid NOT LIKE 'buffer:%' AND jid NOT LIKE 'conexao:%' ORDER BY nome ASC")
       .all() as Array<{ jid: string; nome: string; instancia: string }>;
     for (const g of gruposAuto) {
       if (g.jid && !vistosWa.has(g.jid)) {

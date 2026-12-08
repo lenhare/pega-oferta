@@ -43,6 +43,30 @@ export interface NumeroWhatsapp {
   numero: string | null;
 }
 
+export interface CanalConexao {
+  id: string;
+  tipo: "telegram" | "whatsapp_baileys" | "whatsapp_evolution" | "whatsapp_zapi" | "webhook";
+  nome: string;
+  destino: string;
+  endpoint?: string;
+  ativa: number;
+  ultimo_status?: string;
+}
+
+const PREFIXO_CONEXAO = "conexao:";
+
+const NOME_TIPO_CONEXAO: Record<string, string> = {
+  telegram: "Telegram",
+  whatsapp_baileys: "WhatsApp (QR)",
+  whatsapp_evolution: "WhatsApp (Evolution)",
+  whatsapp_zapi: "WhatsApp (Z-API)",
+  webhook: "Webhook",
+};
+
+function rotuloTipoConexao(tipo?: string) {
+  return (tipo && NOME_TIPO_CONEXAO[tipo]) || "Canal conectado";
+}
+
 function rotuloNumero(n?: NumeroWhatsapp | null) {
   if (!n) return "WhatsApp";
   return n.numero ? `${n.nome} (final ${n.numero.slice(-4)})` : n.nome;
@@ -198,6 +222,8 @@ export function CentralGrupos(props: {
   instanciaPadrao: string;
   /** Numeros de WhatsApp conectados (1, 2, 3, 4...). */
   numeros?: NumeroWhatsapp[];
+  /** Outros canais conectados (Telegram, Evolution API, Z-API, Webhook). */
+  conexoes?: CanalConexao[];
   modoTeste: boolean;
   aoMudar: () => Promise<void>;
   aoAvisar: (texto: string, tipo?: "ok" | "alerta") => void;
@@ -211,9 +237,12 @@ export function CentralGrupos(props: {
 
   const infoWa = useMemo(() => new Map(gruposWa.map((g) => [g.jid, g])), [gruposWa]);
   const numeros = props.numeros || [];
+  const conexoes = useMemo(() => (props.conexoes || []).filter((c) => c.ativa !== 0), [props.conexoes]);
   const variosNumeros = numeros.length > 1;
   const numeroPorId = (id?: string) => numeros.find((n) => n.id === id) || null;
-  const nomeDe = (g: GrupoCadastrado) => g.nome || infoWa.get(g.jid)?.nome || "Grupo";
+  const conexaoPorJid = (jid: string) =>
+    jid.startsWith(PREFIXO_CONEXAO) ? conexoes.find((c) => c.id === jid.slice(PREFIXO_CONEXAO.length)) || null : null;
+  const nomeDe = (g: GrupoCadastrado) => g.nome || conexaoPorJid(g.jid)?.nome || infoWa.get(g.jid)?.nome || "Grupo";
   const nomeNicho = (id: string) => nichos.find((n) => n.id === id)?.nome || id;
 
   // Abre o primeiro grupo sozinho
@@ -224,11 +253,22 @@ export function CentralGrupos(props: {
 
   const atual = grupos.find((g) => g.jid === selecionado) || null;
   const jaTem = new Set(grupos.map((g) => g.jid));
+  const termo = busca.trim().toLowerCase();
   const paraAdicionar = gruposWa
     .filter((g) => !jaTem.has(g.jid))
-    .filter((g) => g.nome.toLowerCase().includes(busca.trim().toLowerCase()))
+    .filter((g) => !termo || g.nome.toLowerCase().includes(termo))
     // mesmo grupo em 2 numeros aparece 1 vez so
     .filter((g, i, todos) => todos.findIndex((x) => x.jid === g.jid) === i);
+  const paraAdicionarConexoes = conexoes
+    .filter((c) => !jaTem.has(`${PREFIXO_CONEXAO}${c.id}`))
+    .filter(
+      (c) =>
+        !termo ||
+        c.nome.toLowerCase().includes(termo) ||
+        (c.destino || "").toLowerCase().includes(termo) ||
+        rotuloTipoConexao(c.tipo).toLowerCase().includes(termo)
+    );
+  const podeAdicionar = waConectado || conexoes.length > 0;
 
   async function adicionar(g: GrupoWhatsapp) {
     await api("POST", { jid: g.jid, nome: g.nome, instancia: g.instancia || props.instanciaPadrao });
@@ -236,6 +276,16 @@ export function CentralGrupos(props: {
     setBusca("");
     await aoMudar();
     setSelecionado(g.jid);
+    setAbertoNoCelular(true);
+  }
+
+  async function adicionarConexao(c: CanalConexao) {
+    const jid = `${PREFIXO_CONEXAO}${c.id}`;
+    await api("POST", { jid, nome: c.nome, instancia: c.tipo });
+    setAdicionando(false);
+    setBusca("");
+    await aoMudar();
+    setSelecionado(jid);
     setAbertoNoCelular(true);
   }
 
@@ -247,7 +297,7 @@ export function CentralGrupos(props: {
       >
         <div className="flex items-center justify-between gap-2 border-b border-linha px-4 py-3">
           <h2 className="text-base font-bold text-tinta">Seus grupos</h2>
-          {waConectado ? (
+          {podeAdicionar ? (
             <button
               type="button"
               onClick={() => setAdicionando(true)}
@@ -260,10 +310,10 @@ export function CentralGrupos(props: {
         </div>
 
         <div className="min-h-0 flex-1 overflow-y-auto">
-          {!waConectado && (
+          {!podeAdicionar && (
             <div className="m-4 rounded-[12px] border border-linha bg-fundo p-4">
-              <p className="text-sm font-bold text-tinta">Conecte seu WhatsApp</p>
-              <p className="mt-1 text-sm text-tinta-2">Depois disso seus grupos aparecem aqui.</p>
+              <p className="text-sm font-bold text-tinta">Conecte seu WhatsApp ou outro canal</p>
+              <p className="mt-1 text-sm text-tinta-2">Depois disso seus grupos e canais aparecem aqui.</p>
               <Link
                 href="/conexoes"
                 className="mt-3 inline-flex h-10 items-center rounded-full bg-[var(--wa-verde)] px-4 text-sm font-bold text-[var(--wa-verde-texto)]"
@@ -273,11 +323,11 @@ export function CentralGrupos(props: {
             </div>
           )}
 
-          {waConectado && grupos.length === 0 && (
+          {podeAdicionar && grupos.length === 0 && (
             <div className="m-4 rounded-[12px] border border-linha bg-fundo p-4">
               <p className="text-sm font-bold text-tinta">Nenhum grupo ainda</p>
               <p className="mt-1 text-sm text-tinta-2">
-                Toque em <strong>Adicionar</strong> e escolha o grupo do WhatsApp que vai receber as ofertas.
+                Toque em <strong>Adicionar</strong> e escolha o grupo do WhatsApp ou canal conectado que vai receber as ofertas.
               </p>
             </div>
           )}
@@ -307,7 +357,11 @@ export function CentralGrupos(props: {
                       <span className="mt-0.5 flex items-center justify-between gap-2">
                         <span className={`truncate text-sm ${ligado ? "text-[var(--wa-ok)]" : "text-tinta-3"}`}>
                           {ligado ? "Envio automático ligado" : "Envio automático desligado"}
-                          {variosNumeros ? ` · ${numeroPorId(g.instancia)?.numero?.slice(-4) ? `final ${numeroPorId(g.instancia)!.numero!.slice(-4)}` : numeroPorId(g.instancia)?.nome || ""}` : ""}
+                          {g.jid.startsWith(PREFIXO_CONEXAO)
+                            ? ` · ${rotuloTipoConexao(conexaoPorJid(g.jid)?.tipo || g.instancia)}`
+                            : variosNumeros
+                              ? ` · ${numeroPorId(g.instancia)?.numero?.slice(-4) ? `final ${numeroPorId(g.instancia)!.numero!.slice(-4)}` : numeroPorId(g.instancia)?.nome || ""}`
+                              : ""}
                         </span>
                         {g.na_fila > 0 && (
                           <span
@@ -347,6 +401,7 @@ export function CentralGrupos(props: {
             nomeNicho={nomeNicho}
             numero={numeroPorId(atual.instancia) || numeros[0] || null}
             numerosDoGrupo={numeros.filter((n) => gruposWa.some((w) => w.jid === atual.jid && w.instancia === n.id))}
+            conexao={conexaoPorJid(atual.jid)}
             waConectado={waConectado}
             modoTeste={props.modoTeste}
             aoVoltar={() => setAbertoNoCelular(false)}
@@ -366,8 +421,8 @@ export function CentralGrupos(props: {
       <Gaveta
         aberta={adicionando}
         onFechar={() => setAdicionando(false)}
-        titulo="Adicionar grupo"
-        subtitulo="Escolha o grupo do WhatsApp que vai receber as ofertas."
+        titulo="Adicionar grupo ou canal"
+        subtitulo="Escolha o grupo do WhatsApp ou canal conectado que vai receber as ofertas."
       >
         <div className="pb-4">
           <div className="relative">
@@ -375,36 +430,77 @@ export function CentralGrupos(props: {
             <input
               value={busca}
               onChange={(e) => setBusca(e.target.value)}
-              placeholder="Procurar grupo"
+              placeholder="Procurar grupo ou canal"
               className="campo !h-11 !pl-9 text-[15px]"
             />
           </div>
-          <ul className="mt-2">
-            {paraAdicionar.length === 0 ? (
-              <li className="py-8 text-center text-sm text-tinta-3">
-                {busca ? "Nenhum grupo com esse nome." : "Todos os seus grupos já estão aqui."}
-              </li>
-            ) : (
-              paraAdicionar.map((g) => (
-                <li key={g.jid}>
-                  <button
-                    type="button"
-                    onClick={() => adicionar(g)}
-                    className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-fundo"
-                  >
-                    <Avatar nome={g.nome} />
-                    <span className="min-w-0 flex-1 border-b border-linha pb-2.5">
-                      <span className="block truncate text-[15px] font-semibold text-tinta">{g.nome}</span>
-                      <span className="num text-sm text-tinta-3">
-                        {g.participantes} membros{g.souAdmin ? " · você é admin" : ""}
-                        {variosNumeros ? ` · no ${rotuloNumero(numeroPorId(g.instancia))}` : ""}
-                      </span>
-                    </span>
-                  </button>
-                </li>
-              ))
-            )}
-          </ul>
+          {paraAdicionar.length === 0 && paraAdicionarConexoes.length === 0 ? (
+            <p className="py-8 text-center text-sm text-tinta-3">
+              {busca ? "Nenhum grupo ou canal com esse nome." : "Todos os seus grupos e canais conectados já estão aqui."}
+            </p>
+          ) : (
+            <div className="mt-3 space-y-4">
+              {paraAdicionar.length > 0 && (
+                <div>
+                  {paraAdicionarConexoes.length > 0 && (
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-tinta-3">
+                      Grupos do WhatsApp (QR)
+                    </p>
+                  )}
+                  <ul>
+                    {paraAdicionar.map((g) => (
+                      <li key={g.jid}>
+                        <button
+                          type="button"
+                          onClick={() => adicionar(g)}
+                          className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-fundo"
+                        >
+                          <Avatar nome={g.nome} />
+                          <span className="min-w-0 flex-1 border-b border-linha pb-2.5">
+                            <span className="block truncate text-[15px] font-semibold text-tinta">{g.nome}</span>
+                            <span className="num text-sm text-tinta-3">
+                              {g.participantes} membros{g.souAdmin ? " · você é admin" : ""}
+                              {variosNumeros ? ` · no ${rotuloNumero(numeroPorId(g.instancia))}` : ""}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+
+              {paraAdicionarConexoes.length > 0 && (
+                <div>
+                  {paraAdicionar.length > 0 && (
+                    <p className="mb-1 text-xs font-semibold uppercase tracking-wider text-tinta-3">
+                      Outros canais conectados
+                    </p>
+                  )}
+                  <ul>
+                    {paraAdicionarConexoes.map((c) => (
+                      <li key={c.id}>
+                        <button
+                          type="button"
+                          onClick={() => adicionarConexao(c)}
+                          className="flex w-full items-center gap-3 py-2.5 text-left hover:bg-fundo"
+                        >
+                          <Avatar nome={c.nome} />
+                          <span className="min-w-0 flex-1 border-b border-linha pb-2.5">
+                            <span className="block truncate text-[15px] font-semibold text-tinta">{c.nome}</span>
+                            <span className="block truncate text-sm text-tinta-3">
+                              {rotuloTipoConexao(c.tipo)}
+                              {c.destino ? ` · ${c.destino}` : c.endpoint ? ` · ${c.endpoint}` : ""}
+                            </span>
+                          </span>
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                </div>
+              )}
+            </div>
+          )}
         </div>
       </Gaveta>
     </div>
@@ -421,6 +517,7 @@ function ConversaDoGrupo(props: {
   nomeNicho: (id: string) => string;
   numero: NumeroWhatsapp | null;
   numerosDoGrupo: NumeroWhatsapp[];
+  conexao: CanalConexao | null;
   waConectado: boolean;
   modoTeste: boolean;
   aoVoltar: () => void;
@@ -457,10 +554,12 @@ function ConversaDoGrupo(props: {
 
   const enviadas = useMemo(() => [...(esteira?.enviadas || [])].reverse(), [esteira]);
   const proximas = esteira?.fila || [];
+  const ehConexao = g.jid.startsWith(PREFIXO_CONEXAO);
+  const ehRede = g.jid.startsWith("buffer:");
 
   async function trocarAutomatico() {
     const ligar = g.modo !== "auto";
-    if (ligar && !props.waConectado && !props.modoTeste) {
+    if (ligar && !ehConexao && !ehRede && !props.waConectado && !props.modoTeste) {
       aoAvisar("Conecte o WhatsApp primeiro (menu Conexões). Depois é só ligar.", "alerta");
       return;
     }
@@ -526,7 +625,13 @@ function ConversaDoGrupo(props: {
         <div className="min-w-0 flex-1">
           <p className="truncate text-[15px] font-bold text-tinta">{nome}</p>
           <p className="line-clamp-2 text-sm text-tinta-2">{resumoDoGrupo(g, props.nomeNicho)}</p>
-          <p className="truncate text-xs text-tinta-3">Envia pelo {rotuloNumero(props.numero)}</p>
+          <p className="truncate text-xs text-tinta-3">
+            {ehConexao
+              ? `Envia via ${rotuloTipoConexao(props.conexao?.tipo || g.instancia)}${props.conexao?.destino ? ` · ${props.conexao.destino}` : ""}`
+              : ehRede
+                ? `Envia via ${g.instancia || "Outras Redes"}`
+                : `Envia pelo ${rotuloNumero(props.numero)}`}
+          </p>
         </div>
         <div className="flex w-full items-center justify-between gap-2 sm:w-auto sm:justify-end">
           <div className="flex items-center gap-1">
@@ -1000,14 +1105,16 @@ export function CrmGrupos() {
   const [waConectado, setWaConectado] = useState(false);
   const [instancia, setInstancia] = useState("principal");
   const [numeros, setNumeros] = useState<NumeroWhatsapp[]>([]);
+  const [conexoes, setConexoes] = useState<CanalConexao[]>([]);
   const [modoTeste, setModoTeste] = useState(false);
   const [aviso, setAviso] = useState<{ texto: string; tipo: "ok" | "alerta" } | null>(null);
 
   const carregar = useCallback(async () => {
-    const [rg, rw, rf] = await Promise.all([
+    const [rg, rw, rf, rc] = await Promise.all([
       fetch("/api/grupos"),
       fetch("/api/whatsapp/baileys").catch(() => null),
       fetch("/api/fila").catch(() => null),
+      fetch("/api/conexoes").catch(() => null),
     ]);
     const g = (await rg.json()) as { grupos: GrupoCadastrado[]; nichos: Array<{ id: string; nome: string }> };
     setGrupos(g.grupos || []);
@@ -1027,6 +1134,10 @@ export function CrmGrupos() {
     if (rf && rf.ok) {
       const f = (await rf.json()) as { config?: { modo_teste?: boolean } };
       setModoTeste(Boolean(f.config?.modo_teste));
+    }
+    if (rc && rc.ok) {
+      const c = (await rc.json()) as { conexoes?: CanalConexao[] };
+      setConexoes(c.conexoes || []);
     }
   }, []);
 
@@ -1061,6 +1172,7 @@ export function CrmGrupos() {
         waConectado={waConectado}
         instanciaPadrao={instancia}
         numeros={numeros}
+        conexoes={conexoes}
         modoTeste={modoTeste}
         aoMudar={carregar}
         aoAvisar={(texto, tipo = "ok") => setAviso({ texto, tipo })}

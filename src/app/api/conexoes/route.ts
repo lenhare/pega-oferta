@@ -1,5 +1,7 @@
 import { NextResponse } from "next/server";
 import { getDb, gerarId, type Conexao } from "@/lib/db";
+import { PREFIXO_CONEXAO } from "@/lib/disparador";
+import { atualizarGrupo, removerGrupo } from "@/lib/grupos";
 import { ehMascara, mascararSegredo } from "@/lib/segredo-interno";
 
 /** O token salvo nunca volta inteiro para o navegador. */
@@ -50,6 +52,11 @@ export async function POST(req: Request) {
       body.ativa === 0 ? 0 : 1,
       id
     );
+    atualizarGrupo(`${PREFIXO_CONEXAO}${id}`, {
+      nome: body.nome.trim(),
+      instancia: body.tipo,
+      ativo: body.ativa !== 0,
+    });
   } else {
     db.prepare(`
       INSERT INTO conexoes (id, tipo, nome, marca_id, destino, endpoint, token, instancia, ativa, ultimo_status, criado_em)
@@ -77,5 +84,6 @@ export async function DELETE(req: Request) {
   const id = searchParams.get("id");
   if (!id) return NextResponse.json({ erro: "ID obrigatorio." }, { status: 400 });
   db.prepare("DELETE FROM conexoes WHERE id = ?").run(id);
+  removerGrupo(`${PREFIXO_CONEXAO}${id}`);
   return NextResponse.json({ ok: true });
 }

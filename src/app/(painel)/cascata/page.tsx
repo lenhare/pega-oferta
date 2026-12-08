@@ -158,7 +158,7 @@ export default function CascataPage() {
       <PageHeader
         sobrelinha="SEUS GRUPOS"
         titulo="Meus Grupos."
-        subtitulo="Seus grupos do WhatsApp recebendo ofertas sozinhos. Clique num grupo para ver o que foi e o que vai sair."
+        subtitulo="Seus grupos do WhatsApp e outros canais conectados recebendo ofertas sozinhos. Clique num destino para ver o que foi e o que vai sair."
         acoes={
           abaPagina === "cascata" && (
           <>
@@ -218,7 +218,7 @@ export default function CascataPage() {
           <ComoFunciona
             chave="grupos"
             passos={[
-              { titulo: "Adicione o grupo", texto: "Toque em Adicionar e escolha o grupo do seu WhatsApp." },
+              { titulo: "Adicione o grupo ou canal", texto: "Toque em Adicionar e escolha um grupo do WhatsApp ou canal conectado." },
               { titulo: "Diga o que vai pra ele", texto: "Em Configurar: tipo de oferta, desconto mínimo, preço e lojas." },
               { titulo: "Escolha o ritmo", texto: "Quantas ofertas e de quantos em quantos minutos." },
               { titulo: "Ligue o envio automático", texto: "Ligado, ele envia sozinho. Desligado, você escolhe o que sai." },

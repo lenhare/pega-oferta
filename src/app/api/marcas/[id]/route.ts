@@ -54,3 +54,43 @@ export async function PATCH(
   const marca = db.prepare("SELECT * FROM marcas WHERE id = ?").get(id);
   return NextResponse.json({ marca });
 }
+
+export async function DELETE(
+  _req: Request,
+  context: { params: Promise<{ id: string }> }
+) {
+  const { id } = await context.params;
+  const db = getDb();
+
+  const atual = db.prepare("SELECT * FROM marcas WHERE id = ?").get(id) as Marca | undefined;
+  if (!atual) {
+    return NextResponse.json({ erro: "Marca não encontrada." }, { status: 404 });
+  }
+
+  const { total } = db.prepare("SELECT COUNT(*) as total FROM marcas").get() as { total: number };
+  if (total <= 1) {
+    return NextResponse.json(
+      { erro: "Você precisa manter pelo menos uma marca cadastrada." },
+      { status: 400 }
+    );
+  }
+
+  const substituta = db
+    .prepare("SELECT id FROM marcas WHERE id != ? ORDER BY criado_em ASC LIMIT 1")
+    .get(id) as { id: string } | undefined;
+
+  if (!substituta) {
+    return NextResponse.json(
+      { erro: "Não foi possível encontrar outra marca para assumir os registros." },
+      { status: 400 }
+    );
+  }
+
+  db.prepare("UPDATE fontes SET marca_id = ? WHERE marca_id = ?").run(substituta.id, id);
+  db.prepare("UPDATE ofertas SET marca_id = ? WHERE marca_id = ?").run(substituta.id, id);
+  db.prepare("UPDATE conexoes SET marca_id = ? WHERE marca_id = ?").run(substituta.id, id);
+  db.prepare("DELETE FROM configuracoes WHERE chave LIKE ?").run(`marca:${id}:%`);
+  db.prepare("DELETE FROM marcas WHERE id = ?").run(id);
+
+  return NextResponse.json({ ok: true, id, substituta_id: substituta.id });
+}

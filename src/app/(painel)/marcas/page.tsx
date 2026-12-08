@@ -25,6 +25,7 @@ import {
   Pencil,
   Plus,
   Save,
+  Trash2,
 } from "lucide-react";
 
 interface Marca {
@@ -65,6 +66,9 @@ export default function MarcasPage() {
   const [nomeEditado, setNomeEditado] = useState("");
   const [salvandoNome, setSalvandoNome] = useState(false);
   const [erroRenomear, setErroRenomear] = useState<string | null>(null);
+  const [marcaRemovendo, setMarcaRemovendo] = useState<Marca | null>(null);
+  const [removendoMarca, setRemovendoMarca] = useState(false);
+  const [erroRemover, setErroRemover] = useState<string | null>(null);
 
   // Testador de link ao vivo
   const [urlTeste, setUrlTeste] = useState("");
@@ -320,6 +324,33 @@ export default function MarcasPage() {
     }
   }
 
+  function abrirRemover(m: Marca) {
+    setMarcaRemovendo(m);
+    setErroRemover(null);
+  }
+
+  async function confirmarRemoverMarca() {
+    if (!marcaRemovendo) return;
+    setRemovendoMarca(true);
+    setErroRemover(null);
+    try {
+      const res = await fetch(`/api/marcas/${marcaRemovendo.id}`, {
+        method: "DELETE",
+      });
+      if (res.ok) {
+        const nomeRemovido = marcaRemovendo.nome;
+        setMarcaRemovendo(null);
+        setAviso(`Marca "${nomeRemovido}" removida.`);
+        await carregar();
+      } else {
+        const d = (await res.json().catch(() => ({}))) as { erro?: string };
+        setErroRemover(d.erro || "Não foi possível remover a marca.");
+      }
+    } finally {
+      setRemovendoMarca(false);
+    }
+  }
+
   async function testarLink(e: React.FormEvent) {
     e.preventDefault();
     if (!urlTeste.trim()) return;
@@ -481,6 +512,21 @@ export default function MarcasPage() {
                 >
                   <Pencil className="h-3.5 w-3.5" />
                 </button>
+                {marcas.length > 1 && (
+                  <button
+                    type="button"
+                    onClick={() => abrirRemover(m)}
+                    title={`Remover marca ${m.nome}`}
+                    aria-label={`Remover marca ${m.nome}`}
+                    className={`flex h-full items-center border-l px-2.5 py-2 transition ${
+                      ativa
+                        ? "border-acao-texto/20 hover:bg-erro hover:text-white"
+                        : "border-linha hover:bg-rebaixo hover:text-erro"
+                    }`}
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                )}
               </div>
             );
           })}
@@ -882,6 +928,49 @@ export default function MarcasPage() {
             <span>{salvandoNome ? "Salvando..." : "Salvar nome"}</span>
           </button>
         </form>
+      </Gaveta>
+
+      {/* Gaveta: Remover marca */}
+      <Gaveta
+        aberta={Boolean(marcaRemovendo)}
+        onFechar={() => {
+          if (!removendoMarca) setMarcaRemovendo(null);
+        }}
+        titulo="Remover marca"
+        subtitulo={
+          marcaRemovendo
+            ? `Tem certeza que deseja remover "${marcaRemovendo.nome}"?`
+            : undefined
+        }
+      >
+        <div className="space-y-4">
+          <p className="rounded-[10px] border border-linha bg-fundo p-3.5 text-sm leading-relaxed text-tinta-2">
+            As tags de afiliado, o template e o banner exclusivos desta marca serão apagados.
+            Ofertas, fontes e conexões ligadas a ela continuam funcionando e passam para a outra marca cadastrada.
+          </p>
+          {erroRemover && (
+            <p className="text-xs font-medium text-erro">{erroRemover}</p>
+          )}
+          <div className="flex gap-2">
+            <button
+              type="button"
+              disabled={removendoMarca}
+              onClick={() => setMarcaRemovendo(null)}
+              className="inline-flex h-11 flex-1 items-center justify-center rounded-[10px] border border-linha-forte bg-superficie text-sm font-semibold text-tinta transition hover:bg-rebaixo disabled:opacity-50"
+            >
+              Cancelar
+            </button>
+            <button
+              type="button"
+              disabled={removendoMarca}
+              onClick={confirmarRemoverMarca}
+              className="inline-flex h-11 flex-1 items-center justify-center gap-2 rounded-[10px] bg-erro text-sm font-semibold text-white transition hover:brightness-95 disabled:opacity-50"
+            >
+              <Trash2 className="h-4 w-4" />
+              <span>{removendoMarca ? "Removendo..." : "Remover marca"}</span>
+            </button>
+          </div>
+        </div>
       </Gaveta>
     </div>
   );

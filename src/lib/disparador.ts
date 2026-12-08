@@ -16,6 +16,9 @@ import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
 import { gerarBannerSeAtivo, type BannerPronto } from "./banner-postagem";
 
+/** Canais cadastrados em "Outros canais conectados" (tabela conexoes) entram na esteira como "conexao:<id>". */
+export const PREFIXO_CONEXAO = "conexao:";
+
 export interface ResultadoDisparo {
   ok: boolean;
   status: "enviado" | "simulado" | "erro" | "bloqueado";
@@ -514,9 +517,19 @@ export async function dispararOfertaEmGrupos(
       }
     }
     const viaBuffer = destino.startsWith(PREFIXO_BUFFER);
+    const viaConexao = destino.startsWith(PREFIXO_CONEXAO);
+    const conexaoId = viaConexao ? destino.slice(PREFIXO_CONEXAO.length) : null;
+    const conexao = conexaoId
+      ? (db.prepare("SELECT * FROM conexoes WHERE id = ?").get(conexaoId) as Conexao | undefined)
+      : undefined;
     // Rastreamento: o link sai com a identificacao deste destino (tag, etiqueta, sub-ID)
     const infoDestino = db.prepare("SELECT nome, instancia FROM grupos_auto WHERE jid = ?").get(destino) as { nome: string; instancia: string } | undefined;
-    const urlCanal = await linkDoDestino(oferta, destino, infoDestino?.nome || "", viaBuffer ? infoDestino?.instancia || "" : "whatsapp");
+    const redeRastreio = viaBuffer
+      ? infoDestino?.instancia || ""
+      : viaConexao
+        ? conexao?.tipo || infoDestino?.instancia || "conexao"
+        : "whatsapp";
+    const urlCanal = await linkDoDestino(oferta, destino, infoDestino?.nome || conexao?.nome || "", redeRastreio);
     const ofertaCanal = urlCanal === oferta.url_afiliado ? oferta : { ...oferta, url_afiliado: urlCanal };
     const mensagemCanal =
       urlCanal === oferta.url_afiliado
@@ -524,11 +537,20 @@ export async function dispararOfertaEmGrupos(
         : opcoes.mensagemCustom?.trim()
           ? mensagem.split(oferta.url_afiliado).join(urlCanal)
           : formatarMensagemOferta(ofertaCanal, templatePadrao);
-    // Modo teste: registra como simulado e nao manda nada (WhatsApp ou outras redes; vale pro clique manual tambem)
+    // Modo teste: registra como simulado e nao manda nada (WhatsApp, outras conexoes ou outras redes; vale pro clique manual tambem)
     if (modoTeste) {
       db.prepare(
-        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, NULL, ?, ?, 'simulado', ?, ?, ?)"
-      ).run(gerarId("env"), oferta.id, viaBuffer ? "buffer" : "whatsapp_baileys", destino, MSG_MODO_TESTE, mensagemCanal, new Date().toISOString());
+        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, ?, ?, ?, 'simulado', ?, ?, ?)"
+      ).run(
+        gerarId("env"),
+        oferta.id,
+        conexaoId,
+        viaConexao ? conexao?.tipo || "conexao" : viaBuffer ? "buffer" : "whatsapp_baileys",
+        destino,
+        MSG_MODO_TESTE,
+        mensagemCanal,
+        new Date().toISOString()
+      );
       usados++;
       resultados.push({ destino, ok: true });
       continue;
@@ -539,6 +561,37 @@ export async function dispararOfertaEmGrupos(
       continue;
     }
     enviosGrupoRecentes.set(chave, agora);
+    // Outras conexoes cadastradas (Telegram, Evolution API, Z-API, Webhook)
+    if (viaConexao) {
+      if (!conexao || !conexao.ativa) {
+        enviosGrupoRecentes.delete(chave);
+        const erro = "Conexão removida ou inativa. Verifique em Conexões.";
+        resultados.push({ destino, ok: false, erro });
+        db.prepare(
+          "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, ?, ?, ?, 'erro', ?, ?, ?)"
+        ).run(gerarId("env"), oferta.id, conexaoId, conexao?.tipo || "conexao", destino, erro, mensagemCanal, new Date().toISOString());
+        continue;
+      }
+      const banner = await obterBanner();
+      const r = await enviarParaConexao(conexao, mensagemCanal, ofertaCanal.imagem_url, banner);
+      if (r.ok) usados++;
+      else enviosGrupoRecentes.delete(chave);
+      resultados.push({ destino, ok: r.ok, erro: r.ok ? undefined : r.detalhe });
+      db.prepare(
+        "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
+      ).run(
+        gerarId("env"),
+        oferta.id,
+        conexao.id,
+        conexao.tipo,
+        destino,
+        r.ok ? "enviado" : "erro",
+        r.detalhe,
+        mensagemCanal,
+        new Date().toISOString()
+      );
+      continue;
+    }
     // Outras redes (Buffer): a rede do canal fica salva no destino da esteira (campo instancia)
     if (viaBuffer) {
       const rede = (db.prepare("SELECT instancia FROM grupos_auto WHERE jid = ?").get(destino) as { instancia: string } | undefined)?.instancia || "";
