@@ -8,6 +8,8 @@ import {
   proximoPuloNoHtml,
 } from "./encurtador-html";
 import type { Marca } from "./db";
+import { buscarAdvertiserIdAwin } from "./awin-utils";
+import { obterMapaAnunciantesAwinConsolidado } from "./afiliado-config";
 
 export type LojaDetectada =
   | "amazon"
@@ -138,14 +140,16 @@ export function ehPaginaDeProduto(url: string): boolean {
 }
 
 /**
- * Chegou na loja de verdade? (pagina da loja que nao e encurtador/vitrine). Daqui pra frente nao
- * segue mais: a loja as vezes joga robo pra pagina de erro (ex.: shopee.com.br/unsupported.html).
+ * Chegou na loja de verdade? (pagina da loja oficial, link awin1.com/cread.php com ued, ou dominio
+ * configurado no Mapeamento de Anunciantes da Awin). Daqui pra frente nao segue mais: evita que
+ * o desencurtador raspe paginas de produto (ex.: KaBuM/Next.js) como se fossem encurtadores.
  */
-export function chegouNaLoja(url: string): boolean {
+export function chegouNaLoja(url: string, marcaId?: string | null): boolean {
   const host = hostDoLink(url);
-  if (!hostDeLoja(host)) return false;
-  if (/^(s\.shopee\.|shope\.ee|shp\.ee|s\.click\.aliexpress\.)/.test(host)) return false;
+  if (!host) return false;
+  if (/^(s\.shopee\.|shope\.ee|shp\.ee|s\.click\.aliexpress\.|tidd\.ly$)/.test(host)) return false;
   if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/(sec|social)\//i.test(url)) return false;
+
   let caminho = "";
   try {
     caminho = new URL(/^https?:\/\//i.test(url.trim()) ? url.trim() : `https://${url.trim()}`).pathname;
@@ -153,7 +157,14 @@ export function chegouNaLoja(url: string): boolean {
     return false;
   }
   if (/\/(unsupported|error|captcha|login|signin|gz\/account-verification|gz\/webdevice)(\.html)?([/?#]|$)/i.test(caminho)) return false;
-  return true;
+
+  if (hostDeLoja(host)) return true;
+
+  // Link awin1.com/cread.php completo (com awinmid + ued) ou dominio de anunciante Awin configurado
+  const mapaAwin = obterMapaAnunciantesAwinConsolidado(marcaId);
+  if (buscarAdvertiserIdAwin(url, mapaAwin)) return true;
+
+  return false;
 }
 
 function extrairSetCookies(headers: Headers): string[] {
@@ -265,14 +276,15 @@ export async function produtoDaVitrineML(urlVitrine: string): Promise<string | n
 async function seguirPorHttp(
   urlInicial: string,
   vistos: Set<string>,
-  cookiesPorHost: Map<string, Map<string, string>>
+  cookiesPorHost: Map<string, Map<string, string>>,
+  marcaId?: string | null
 ): Promise<{ atual: string; ultimoStatus: number; ultimoHtml: string }> {
   let atual = urlInicial;
   let ultimoStatus = 0;
   let ultimoHtml = "";
 
   for (let pulo = 0; pulo < 12; pulo++) {
-    if (chegouNaLoja(atual)) return { atual, ultimoStatus, ultimoHtml };
+    if (chegouNaLoja(atual, marcaId)) return { atual, ultimoStatus, ultimoHtml };
     if (vistos.has(atual)) return { atual, ultimoStatus, ultimoHtml };
     vistos.add(atual);
 
@@ -336,15 +348,19 @@ async function seguirPorHttp(
  * Se um encurtador personalizado bloquear fetch (Cloudflare/WAF/JS), tenta fallback via Playwright.
  * Se nao chegar na loja, devolve o ultimo endereco (e a oferta cai em "Sem link oficial de loja").
  */
-export async function desencurtarUrl(urlInicial: string): Promise<string> {
+export async function desencurtarUrl(
+  urlInicial: string,
+  opcoes?: { marcaId?: string | null }
+): Promise<string> {
   const inicial = urlInicial.trim();
   if (!/^https?:\/\//i.test(inicial)) return inicial;
 
+  const marcaId = opcoes?.marcaId;
   const vistos = new Set<string>();
   const cookiesPorHost = new Map<string, Map<string, string>>();
-  const passo1 = await seguirPorHttp(inicial, vistos, cookiesPorHost);
+  const passo1 = await seguirPorHttp(inicial, vistos, cookiesPorHost, marcaId);
 
-  if (chegouNaLoja(passo1.atual) || ehLojaOficial(detectarLoja(passo1.atual))) {
+  if (chegouNaLoja(passo1.atual, marcaId) || ehLojaOficial(detectarLoja(passo1.atual))) {
     return passo1.atual;
   }
 
@@ -354,8 +370,8 @@ export async function desencurtarUrl(urlInicial: string): Promise<string> {
       const { desencurtarUrlViaPlaywright } = await import("./playwright-service");
       const viaPw = await desencurtarUrlViaPlaywright(passo1.atual);
       if (viaPw && viaPw !== passo1.atual) {
-        if (chegouNaLoja(viaPw)) return viaPw;
-        const passo2 = await seguirPorHttp(viaPw, vistos, cookiesPorHost);
+        if (chegouNaLoja(viaPw, marcaId)) return viaPw;
+        const passo2 = await seguirPorHttp(viaPw, vistos, cookiesPorHost, marcaId);
         return passo2.atual;
       }
     } catch {

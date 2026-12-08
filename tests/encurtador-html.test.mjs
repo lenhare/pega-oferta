@@ -108,3 +108,28 @@ test("deveTentarPlaywright aciona apenas para encurtadores bloqueados/JS e ignor
   assert.equal(deveTentarPlaywright("https://www.magazinevoce.com.br/loja/produto/p/123/", 403, ""), false);
   assert.equal(deveTentarPlaywright("https://descpromo.com/r/abc", 200, "<html><body>Ok</body></html>"), false);
 });
+
+test("proximoPuloNoHtml nao sequestra paginas reais de produto (ex.: KaBuM/Next.js com redirectUrl de banner)", () => {
+  const htmlKabum = `
+    <html>
+      <head>
+        <script type="application/ld+json">{"@type":"Product","name":"Console PS5"}</script>
+      </head>
+      <body>
+        <script id="__NEXT_DATA__">{"props":{"banner":{"redirectUrl":"https://kabum.com.br/promocao/ADS_ROCKSTAR_GTA_NOV26"}}}</script>
+      </body>
+    </html>
+  `;
+  assert.equal(
+    proximoPuloNoHtml(
+      htmlKabum,
+      "https://www.kabum.com.br/produto/989702/console-sony-playstation-5-edicao-digital"
+    ),
+    null
+  );
+  // Mesmo em uma loja generica nao listada, JSON-LD Product impede sequestro por redirectUrl
+  assert.equal(
+    proximoPuloNoHtml(htmlKabum, "https://www.lojadesconhecida.com.br/produto/123"),
+    null
+  );
+});

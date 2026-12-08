@@ -67,16 +67,16 @@ export async function religarLinksSemLoja(): Promise<{ religadas: number; tentad
         if (!origem || !/^https?:\/\//i.test(origem)) continue;
         // Agregador (Promobit/Pechinchou) bloqueia quem abre muitas paginas: a coleta dele cuida disso
         if (AGREGADOR.test(origem)) continue;
-        const exp = await desencurtarUrl(origem);
-        if (chegouNaLoja(exp)) {
+        const exp = await desencurtarUrl(origem, { marcaId: marca.id });
+        if (chegouNaLoja(exp, marca.id)) {
           loja = exp;
           break;
         }
       }
       // Ultima chance: os links do texto original da mensagem (pode ter mais de um)
       if (!loja && c.texto && !AGREGADOR.test(c.url_original)) {
-        const r = await urlDaLojaNaMensagem(c.texto);
-        if (chegouNaLoja(r.expandida)) loja = r.expandida;
+        const r = await urlDaLojaNaMensagem(c.texto, marca.id);
+        if (chegouNaLoja(r.expandida, marca.id)) loja = r.expandida;
       }
       if (!loja) continue;
 

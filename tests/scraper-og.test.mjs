@@ -89,6 +89,7 @@ test("extrairMetadadosDeHtml ignora titulos genericos de bloqueio/verificacao", 
   assert.equal(ehTituloGenericoOuBloqueado("Mercado Libre"), true);
   assert.equal(ehTituloGenericoOuBloqueado("Segurança — Mercado Livre"), true);
   assert.equal(ehTituloGenericoOuBloqueado("Shopee Brasil | Ofertas incríveis. Melhores preços do mercado"), true);
+  assert.equal(ehTituloGenericoOuBloqueado("ERROR: The request could not be satisfied"), true);
   assert.equal(ehTituloGenericoOuBloqueado("Fone JBL Tune 520BT"), false);
 
   assert.equal(ehUrlBloqueio("https://www.mercadolivre.com.br/gz/account-verification?go=abc"), true);
@@ -146,6 +147,12 @@ test("extrairTituloDoSlugUrl e parseNumeroPreco funcionam corretamente", () => {
       "https://www.mercadolivre.com.br/headset-gamer-nubwo-u3-fone-3d-estereo-ouvido-para-pc-ps4/up/MLBU3328876806"
     ),
     "Headset gamer nubwo u3 fone 3d estereo ouvido para pc ps4"
+  );
+  assert.equal(
+    extrairTituloDoSlugUrl(
+      "https://www.kabum.com.br/produto/989702/console-sony-playstation-5-ssd-825gb"
+    ),
+    "Console sony playstation 5 ssd 825gb"
   );
   assert.equal(parseNumeroPreco("1.299,90"), 1299.9);
   assert.equal(parseNumeroPreco("1.049"), 1049);

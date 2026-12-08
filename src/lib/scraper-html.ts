@@ -69,6 +69,11 @@ export function ehTituloGenericoOuBloqueado(titulo: string): boolean {
     /^aliexpress(?:\s*[|:\-–—].*)?$/i,
     /^robot\s+check$/i,
     /^access\s+denied$/i,
+    /^error:\s*the\s+request\s+could\s+not\s+be\s+satisfied/i,
+    /^403\s+(?:forbidden|error)/i,
+    /^50[0234]\s+/i,
+    /^bad\s+gateway$/i,
+    /^service\s+unavailable$/i,
     /^just\s+a\s+moment/i,
     /^attention\s+required/i,
     /^sorry!\s*something\s+went\s+wrong/i,
@@ -119,6 +124,9 @@ export function extrairTituloDoSlugUrl(url: string): string {
     } else if (/shopee\./.test(host)) {
       const m = u.pathname.match(/^\/([^/]+)-i\.\d+\.\d+/i);
       slug = m?.[1] || "";
+    } else if (/kabum\.com\.br/.test(host)) {
+      const m = u.pathname.match(/^\/produto\/\d+\/([^/?#]+)/i);
+      slug = m?.[1] || "";
     }
 
     if (!slug) return "";
@@ -145,6 +153,7 @@ function limparTituloPagina(raw: string): string {
     .replace(/\s*-\s*R\$\s*[\d.,]+$/i, "")
     .replace(/\s*\|\s*Shopee.*$/i, "")
     .replace(/\s*[-–—|]\s*AliExpress.*$/i, "")
+    .replace(/\s*\|\s*KaBuM!?.*$/i, "")
     .trim();
   return ehTituloGenericoOuBloqueado(limpo) ? "" : limpo;
 }

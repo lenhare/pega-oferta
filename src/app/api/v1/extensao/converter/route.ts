@@ -40,7 +40,7 @@ export async function POST(req: Request) {
   }
 
   try {
-    const expandida = await desencurtarUrl(urlRaw);
+    const expandida = await desencurtarUrl(urlRaw, { marcaId: marca.id });
     const conv = await finalizarLinkAfiliado(converterLinkAfiliado(expandida, marca), expandida, marca.id);
 
     return NextResponse.json({

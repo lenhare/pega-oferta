@@ -132,15 +132,18 @@ export function extrairUrl(texto: string): string {
   return extrairUrls(texto)[0] || "";
 }
 
-/** Abre os links da mensagem (ate 6) e fica com o primeiro que chega numa loja oficial. */
-export async function urlDaLojaNaMensagem(texto: string): Promise<{ encontrada: string; expandida: string }> {
+/** Abre os links da mensagem (ate 6) e fica com o primeiro que chega numa loja oficial ou anunciante Awin. */
+export async function urlDaLojaNaMensagem(
+  texto: string,
+  marcaId?: string | null
+): Promise<{ encontrada: string; expandida: string }> {
   const urls = extrairUrls(texto).slice(0, 6);
   let primeiro = { encontrada: urls[0] || "", expandida: "" };
   let melhorLoja: { encontrada: string; expandida: string } | null = null;
   for (const u of urls) {
-    const exp = await desencurtarUrl(u);
+    const exp = await desencurtarUrl(u, { marcaId });
     if (!primeiro.expandida) primeiro = { encontrada: u, expandida: exp };
-    if (chegouNaLoja(exp)) return { encontrada: u, expandida: exp };
+    if (chegouNaLoja(exp, marcaId)) return { encontrada: u, expandida: exp };
     if (!melhorLoja && ehLojaOficial(detectarLoja(exp))) {
       melhorLoja = { encontrada: u, expandida: exp };
     }
@@ -290,7 +293,7 @@ export async function parsearTextoOferta(
   textoBruto: string,
   marca: Marca
 ): Promise<OfertaParseada> {
-  const { encontrada: urlEncontrada, expandida: urlExpandida } = await urlDaLojaNaMensagem(textoBruto);
+  const { encontrada: urlEncontrada, expandida: urlExpandida } = await urlDaLojaNaMensagem(textoBruto, marca.id);
   const meta = urlExpandida
     ? await extrairMetadadosUrl(urlExpandida, marca.id)
     : { imagemUrl: "", tituloPagina: "", precoAtual: 0, precoAntigo: 0 };

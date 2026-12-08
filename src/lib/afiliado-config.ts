@@ -204,6 +204,33 @@ export function listarIdsMarcas(): Array<{ id: string; nome: string }> {
   }
 }
 
+/**
+ * Retorna o mapa de anunciantes Awin (dominio -> advertiserId).
+ * Quando marcaId e informado, usa o mapa da marca (com fallback global).
+ * Sem marcaId, consolida todos os mapas configurados no banco (global + marcas).
+ */
+export function obterMapaAnunciantesAwinConsolidado(marcaId?: string | null): Record<string, number> {
+  try {
+    if (marcaId) {
+      const cfg = getConfigAfiliadoApis(marcaId, true);
+      return parsearMapaAnunciantesAwin(cfg.awin_advertiser_map);
+    }
+    const db = getDb();
+    const rows = db
+      .prepare(
+        "SELECT valor FROM configuracoes WHERE chave = 'awin_advertiser_map' OR chave LIKE 'marca:%:awin_advertiser_map'"
+      )
+      .all() as Array<{ valor: string }>;
+    const consolidado: Record<string, number> = {};
+    for (const r of rows) {
+      Object.assign(consolidado, parsearMapaAnunciantesAwin(r.valor));
+    }
+    return consolidado;
+  } catch {
+    return {};
+  }
+}
+
 export function statusIntegracoesAfiliados(marcaId?: string | null) {
   const cfg = getConfigAfiliadoApis(marcaId, true);
   const cfgPropria = marcaId ? getConfigAfiliadoApis(marcaId, false) : cfg;

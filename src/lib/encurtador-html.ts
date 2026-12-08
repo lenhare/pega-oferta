@@ -6,9 +6,23 @@
 
 const EXTENSOES_ESTATICAS = /\.(?:js|mjs|cjs|css|png|jpe?g|gif|webp|svg|ico|woff2?|ttf|eot|map|json|xml)(?:[?#]|$)/i;
 
-/** Lojas conhecidas que NAO sao lojas oficiais suportadas (nao vale abrir Chromium pra elas). */
+/** Lojas de destino conhecidas (nao sao encurtadores — nao devem sofrer extracao de redirect no HTML nem abrir Chromium). */
+const LOJAS_DESTINO_CONHECIDAS =
+  /(^|\.)(magazineluiza\.com\.br|magazinevoce\.com\.br|kabum\.com\.br|casasbahia\.com\.br|pontofrio\.com\.br|extra\.com\.br|americanas\.com\.br|submarino\.com\.br|shoptime\.com\.br|pichau\.com\.br|terabyteshop\.com\.br|fastshop\.com\.br|carrefour\.com\.br|netshoes\.com\.br|nike\.com\.br|adidas\.com\.br|centauro\.com\.br|electrolux\.com\.br|brastemp\.com\.br|motorola\.com\.br|gocase\.com\.br|lacoste\.com|webcontinental\.com\.br|nuuvem\.com|steampowered\.com|store\.steampowered\.com|nintendo\.com|playstation\.com|xbox\.com|epicgames\.com|gog\.com|shein\.com|temu\.com)$/i;
+
+/** Lojas e agregadores conhecidos que nao vale abrir Chromium para desencurtar. */
 const LOJAS_NAO_OFICIAIS =
-  /(^|\.)(magazineluiza\.com\.br|magazinevoce\.com\.br|kabum\.com\.br|casasbahia\.com\.br|pontofrio\.com\.br|extra\.com\.br|americanas\.com\.br|submarino\.com\.br|shoptime\.com\.br|pichau\.com\.br|terabyteshop\.com\.br|fastshop\.com\.br|carrefour\.com\.br|netshoes\.com\.br|nike\.com\.br|adidas\.com\.br|nuuvem\.com|steampowered\.com|store\.steampowered\.com|nintendo\.com|playstation\.com|xbox\.com|epicgames\.com|gog\.com|shein\.com|temu\.com|promobit\.com\.br|pechinchou\.com\.br)$/i;
+  /(^|\.)(magazineluiza\.com\.br|magazinevoce\.com\.br|kabum\.com\.br|casasbahia\.com\.br|pontofrio\.com\.br|extra\.com\.br|americanas\.com\.br|submarino\.com\.br|shoptime\.com\.br|pichau\.com\.br|terabyteshop\.com\.br|fastshop\.com\.br|carrefour\.com\.br|netshoes\.com\.br|nike\.com\.br|adidas\.com\.br|centauro\.com\.br|electrolux\.com\.br|brastemp\.com\.br|motorola\.com\.br|gocase\.com\.br|lacoste\.com|webcontinental\.com\.br|nuuvem\.com|steampowered\.com|store\.steampowered\.com|nintendo\.com|playstation\.com|xbox\.com|epicgames\.com|gog\.com|shein\.com|temu\.com|promobit\.com\.br|pechinchou\.com\.br)$/i;
+
+/** Detecta se o HTML ja e uma pagina real de produto (ex.: Next.js com JSON-LD Product), nunca um encurtador. */
+function parecePaginaDeProdutoHtml(html: string, base: string): boolean {
+  const host = hostDe(base);
+  if (host && LOJAS_DESTINO_CONHECIDAS.test(host)) return true;
+  if (/"@type"\s*:\s*"(?:Product|ProductGroup)"/i.test(html)) return true;
+  if (/<meta\b[^>]*property=["']og:type["'][^>]*content=["']product(?:\.item)?["']/i.test(html)) return true;
+  if (/<meta\b[^>]*content=["']product(?:\.item)?["'][^>]*property=["']og:type["']/i.test(html)) return true;
+  return false;
+}
 
 function resolverUrl(valor: string, base: string): string | null {
   const limpo = (valor || "")
@@ -113,6 +127,12 @@ export function proximoPuloNoHtml(html: string, base: string): string | null {
       const dest = resolverUrl(urlMatch[2], base);
       if (dest && dest !== base) return dest;
     }
+  }
+
+  // Se o HTML ja e uma pagina real de produto (ex.: KaBuM/Next.js com banners contendo redirectUrl),
+  // nao tenta extrair redirecionamentos JS/JSON para nao sequestrar a URL do produto.
+  if (parecePaginaDeProdutoHtml(html, base)) {
+    return null;
   }
 
   // 2. Redirecionamento via JS direto
