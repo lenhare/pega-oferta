@@ -1,5 +1,5 @@
 import { chegouNaLoja, converterLinkAfiliado, desencurtarUrl, linkComTagDoUsuario, linkDeLojaOficial } from "./afiliado";
-import { aliexpressApiAtiva, amazonCookieAtivo, mercadoLivreCookieAtivo } from "./afiliado-config";
+import { aliexpressApiAtiva, amazonCookieAtivo, awinApiAtiva, mercadoLivreCookieAtivo } from "./afiliado-config";
 import { credenciaisShopee } from "./shopee-api";
 import type { Marca } from "./db";
 import { getDbGrupos, MOTIVO_SEM_TAG, triarTodos } from "./grupos";
@@ -11,7 +11,7 @@ const jaTentadas = new Set<string>();
 /** Tentativa vale por oferta + tags salvas: trocou/salvou a tag, tenta de novo. */
 function chave(ofertaId: string, marcaId: string): string {
   const m = getDbGrupos()
-    .prepare("SELECT amazon_tag, mercadolivre_tag, shopee_id, aliexpress_id FROM marcas WHERE id = ?")
+    .prepare("SELECT amazon_tag, mercadolivre_tag, shopee_id, aliexpress_id, awin_id FROM marcas WHERE id = ?")
     .get(marcaId) as Record<string, string> | undefined;
   return `${ofertaId}|${m ? Object.values(m).join("|") : ""}`;
 }
@@ -89,6 +89,7 @@ export async function religarLinksSemLoja(): Promise<{ religadas: number; tentad
           amazonCookieAtivo: amazonCookieAtivo(marca.id),
           mercadoLivreCookieAtivo: mercadoLivreCookieAtivo(marca.id),
           aliexpressApiAtiva: aliexpressApiAtiva(marca.id),
+          awinApiAtiva: awinApiAtiva(marca.id),
           urlOriginal: loja,
         })
       )

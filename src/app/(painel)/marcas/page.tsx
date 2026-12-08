@@ -5,6 +5,7 @@ import { ShopeeApiCard } from "@/components/shopee-api-card";
 import {
   AliExpressApiCard,
   AmazonCookieCard,
+  AwinApiCard,
   MercadoLivreCookieCard,
   PlaywrightCard,
 } from "@/components/afiliado-integracao-cards";
@@ -131,9 +132,9 @@ export default function MarcasPage() {
     },
     awin: {
       passos: [
-        "Entre no painel Awin (botão abaixo) com sua conta de Publisher.",
-        "No topo da tela, ao lado do seu nome, copie o número do seu «Publisher ID» (ex: 1459201).",
-        "Ou cole um link awin1.com/cread.php?awinaffid=1459201 abaixo.",
+        "Entre no painel Awin (botão abaixo) com sua conta de Publisher e copie seu «Publisher ID» (ex: 1459201) no topo da tela.",
+        "Em API Credentials (ui.awin.com/awin-api), gere seu Token de API (OAuth2 Bearer Token) para criar deep links curtos (https://tidd.ly/...).",
+        "No Mapeamento de Anunciantes abaixo, informe os domínios das lojas aprovadas com o ID do anunciante (um por linha `dominio:ID` ou JSON).",
       ],
       portalLabel: "Abrir Painel Awin",
       portalUrl: "https://ui.awin.com/",
@@ -386,7 +387,7 @@ export default function MarcasPage() {
           logo: "/logos/magalu.png",
           pillClaro: false,
           valor: isTagReal(selecionada.awin_id) ? selecionada.awin_id : "",
-          onde: "Painel Awin → Publisher ID",
+          onde: "Painel Awin → Publisher ID, Token OAuth2 e Mapeamento de Anunciantes (tidd.ly)",
           portal: "https://ui.awin.com/",
         },
       ]
@@ -774,6 +775,7 @@ export default function MarcasPage() {
                   placeholder="ex: 1459201"
                   className="campo font-mono"
                 />
+                <AwinApiCard marcaId={selecionada.id} publisherId={selecionada.awin_id} />
               </div>
             )}
             {lojaFocada === "todas" && (

@@ -1,4 +1,5 @@
 import { getDb } from "./db";
+import { parsearMapaAnunciantesAwin } from "./awin-utils";
 
 /**
  * Configuracoes de cookies, APIs de afiliados e Playwright salvas na tabela `configuracoes`.
@@ -16,6 +17,8 @@ export interface ConfigAfiliadoApis {
   aliexpress_app_key: string;
   aliexpress_app_secret: string;
   aliexpress_tracking_id: string;
+  awin_api_token: string;
+  awin_advertiser_map: string;
   playwright_url: string;
   browser_user_agent: string;
   auto_cookie_refresh_enabled: boolean;
@@ -40,6 +43,8 @@ const CHAVES_POR_MARCA = new Set<string>([
   "aliexpress_tracking_id",
   "shopee_api_app_id",
   "shopee_api_secret",
+  "awin_api_token",
+  "awin_advertiser_map",
 ]);
 
 const g = globalThis as typeof globalThis & {
@@ -130,6 +135,10 @@ export function getConfigAfiliadoApis(marcaId?: string | null, usarFallbackGloba
     aliexpress_app_key: lerCfgMarca("aliexpress_app_key", marcaId, usarFallbackGlobal),
     aliexpress_app_secret: lerCfgMarca("aliexpress_app_secret", marcaId, usarFallbackGlobal),
     aliexpress_tracking_id: lerCfgMarca("aliexpress_tracking_id", marcaId, usarFallbackGlobal),
+    awin_api_token:
+      lerCfgMarca("awin_api_token", marcaId, usarFallbackGlobal) ||
+      (usarFallbackGlobal ? (process.env.AWIN_API_TOKEN || "").trim() : ""),
+    awin_advertiser_map: lerCfgMarca("awin_advertiser_map", marcaId, usarFallbackGlobal),
     playwright_url: lerCfg("playwright_url"),
     browser_user_agent: lerCfg("browser_user_agent"),
     auto_cookie_refresh_enabled: autoRefreshRaw !== "0" && autoRefreshRaw !== "false",
@@ -147,6 +156,8 @@ export function salvarConfigAfiliadoApis(updates: Partial<ConfigAfiliadoApis>, m
     ["aliexpress_app_key", "aliexpress_app_key"],
     ["aliexpress_app_secret", "aliexpress_app_secret"],
     ["aliexpress_tracking_id", "aliexpress_tracking_id"],
+    ["awin_api_token", "awin_api_token"],
+    ["awin_advertiser_map", "awin_advertiser_map"],
     ["playwright_url", "playwright_url"],
     ["browser_user_agent", "browser_user_agent"],
   ];
@@ -175,6 +186,10 @@ export function aliexpressApiAtiva(marcaId?: string | null): boolean {
       lerCfgMarca("aliexpress_app_secret", marcaId, true) &&
       lerCfgMarca("aliexpress_tracking_id", marcaId, true)
   );
+}
+
+export function awinApiAtiva(marcaId?: string | null): boolean {
+  return Boolean(lerCfgMarca("awin_api_token", marcaId, true) || (process.env.AWIN_API_TOKEN || "").trim());
 }
 
 /** Lista todas as marcas existentes para o keep-alive do Playwright renovar cada conta separadamente. */
@@ -215,6 +230,13 @@ export function statusIntegracoesAfiliados(marcaId?: string | null) {
       proprio: Boolean(cfgPropria.aliexpress_app_key && cfgPropria.aliexpress_app_secret && cfgPropria.aliexpress_tracking_id),
       app_key: cfg.aliexpress_app_key,
       tracking_id: cfg.aliexpress_tracking_id,
+    },
+    awin: {
+      configurado: Boolean(cfg.awin_api_token),
+      proprio: Boolean(cfgPropria.awin_api_token),
+      tem_token: Boolean(cfg.awin_api_token),
+      advertiser_map: cfg.awin_advertiser_map,
+      total_anunciantes: Object.keys(parsearMapaAnunciantesAwin(cfg.awin_advertiser_map)).length,
     },
     playwright: {
       url: cfg.playwright_url,

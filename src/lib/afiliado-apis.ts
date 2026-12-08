@@ -6,6 +6,7 @@ import {
   type ConfigAfiliadoApis,
 } from "./afiliado-config";
 import { getPlatformHeaders } from "./browser-headers";
+import { buscarAdvertiserIdAwin, parsearMapaAnunciantesAwin } from "./awin-utils";
 import { normalizeMercadoLivreUrl, unwrapMLDeviceConfigUrl } from "./cookie-utils";
 import {
   extractAndMergeSetCookies,
@@ -21,11 +22,13 @@ export { normalizeMercadoLivreUrl, unwrapMLDeviceConfigUrl };
 const cacheAmazon = new Map<string, string>();
 const cacheML = new Map<string, string>();
 const cacheAli = new Map<string, string>();
+const cacheAwin = new Map<string, string>();
 
 export function limparCachesAfiliadoApis() {
   cacheAmazon.clear();
   cacheML.clear();
   cacheAli.clear();
+  cacheAwin.clear();
 }
 
 interface RetriableError extends Error {
@@ -473,5 +476,105 @@ export async function encurtarAliExpress(
     return { ok: false, erro: msg };
   } catch (e) {
     return { ok: false, erro: e instanceof Error ? e.message : "Falha ao falar com o AliExpress." };
+  }
+}
+
+/**
+ * 4. AWIN LINK BUILDER API (POST /publishers/{publisherId}/linkbuilder/generate -> https://tidd.ly/...)
+ * Requer Publisher ID, Token OAuth2 Bearer e Advertiser ID (extraido do link ou do Mapeamento de Anunciantes).
+ */
+export async function encurtarAwin(
+  url: string,
+  publisherId: string,
+  marcaId?: string | null,
+  customConfig?: Partial<ConfigAfiliadoApis>,
+  advertiserIdOverride?: number
+): Promise<{ ok: true; link: string; urlLonga?: string } | { ok: false; erro: string }> {
+  const config = { ...getConfigAfiliadoApis(marcaId), ...(customConfig || {}) };
+  const token = (config.awin_api_token || "").trim();
+  const publisher = (publisherId || "").replace(/\D/g, "");
+
+  if (!publisher) {
+    return { ok: false, erro: "Publisher ID da Awin nao configurado." };
+  }
+  if (!token) {
+    return { ok: false, erro: "Token de API (OAuth2 Bearer Token) da Awin nao configurado." };
+  }
+
+  let advertiserId = advertiserIdOverride && advertiserIdOverride > 0 ? advertiserIdOverride : 0;
+  let destinationUrl = url.trim();
+
+  if (!advertiserId) {
+    const mapa = parsearMapaAnunciantesAwin(config.awin_advertiser_map);
+    const encontrado = buscarAdvertiserIdAwin(url, mapa);
+    if (!encontrado) {
+      return {
+        ok: false,
+        erro: "Dominio nao encontrado no Mapeamento de Anunciantes da Awin.",
+      };
+    }
+    advertiserId = encontrado.advertiserId;
+    destinationUrl = encontrado.destinationUrl;
+  }
+
+  const chaveCache = `${marcaId || "global"}|${publisher}|${advertiserId}|${destinationUrl}`;
+  const emCache = cacheAwin.get(chaveCache);
+  if (emCache) return { ok: true, link: emCache };
+
+  try {
+    const response = await fetch(
+      `https://api.awin.com/publishers/${encodeURIComponent(publisher)}/linkbuilder/generate`,
+      {
+        method: "POST",
+        headers: {
+          Authorization: `Bearer ${token}`,
+          "Content-Type": "application/json",
+          Accept: "application/json",
+        },
+        body: JSON.stringify({
+          advertiserId,
+          destinationUrl,
+          shorten: true,
+        }),
+        signal: AbortSignal.timeout(12_000),
+      }
+    );
+
+    const text = await response.text().catch(() => "");
+    let data: {
+      shortUrl?: string;
+      url?: string;
+      description?: string;
+      message?: string;
+      error?: string;
+    } = {};
+    try {
+      data = text ? JSON.parse(text) : {};
+    } catch {
+      /* resposta nao-JSON */
+    }
+
+    if (response.status === 401 || response.status === 403) {
+      return { ok: false, erro: "A Awin recusou o Token de API (401/403). Confira seu OAuth2 Bearer Token." };
+    }
+
+    if (!response.ok) {
+      const detalhe = data.description || data.message || data.error || text.slice(0, 180);
+      return {
+        ok: false,
+        erro: `Awin Link Builder respondeu ${response.status}${detalhe ? `: ${detalhe}` : "."}`,
+      };
+    }
+
+    const link = (data.shortUrl || data.url || "").trim();
+    if (!link) {
+      return { ok: false, erro: "Awin Link Builder nao retornou shortUrl nem url." };
+    }
+
+    if (cacheAwin.size > 2000) cacheAwin.clear();
+    cacheAwin.set(chaveCache, link);
+    return { ok: true, link, urlLonga: data.url };
+  } catch (e) {
+    return { ok: false, erro: e instanceof Error ? e.message : "Falha ao falar com a API da Awin." };
   }
 }

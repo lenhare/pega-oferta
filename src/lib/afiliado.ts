@@ -113,6 +113,8 @@ export function linkDeLojaOficial(url: string | null | undefined): boolean {
   if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/sec\//i.test(u)) return true;
   if (/^s\.shopee\.com\.br$/i.test(host)) return true;
   if (/^s\.click\.aliexpress\.com$/i.test(host)) return /\/(deep_link\.htm|e\/)/i.test(u);
+  if (/^tidd\.ly$/i.test(host)) return true;
+  if (/(^|\.)awin1\.com$/i.test(host) && /\/cread\.php/i.test(u)) return true;
   if (!hostDeLoja(host)) return false;
   if (/mercadoli[vb]re\.com(\.[a-z]{2})?\/social\//i.test(u)) return false;
   return true;
@@ -644,20 +646,33 @@ export function linkCurtoAliExpress(url: string): boolean {
   }
 }
 
+export function linkCurtoAwin(url: string): boolean {
+  try {
+    const u = new URL(url);
+    return /^tidd\.ly$/i.test(u.hostname);
+  } catch {
+    return false;
+  }
+}
+
 /**
  * O link carrega a SUA tag? Confere o parametro de cada loja contra o que esta salvo na marca.
- * Links curtos oficiais (amzn.to, meli.la, mercadolivre.com/sec/, s.shopee.com.br, s.click.aliexpress.com/e/)
+ * Links curtos oficiais (amzn.to, meli.la, mercadolivre.com/sec/, s.shopee.com.br, s.click.aliexpress.com/e/, tidd.ly)
  * so contam quando a respectiva API/cookie esta ligada E o link original da oferta e o produto expandido
  * (ou seja, nao e um link curto de terceiro que nao abriu).
  */
 export function linkComTagDoUsuario(
   url: string | null | undefined,
-  marca: Pick<Marca, "amazon_tag" | "shopee_id" | "mercadolivre_tag" | "aliexpress_id"> | null | undefined,
+  marca:
+    | (Pick<Marca, "amazon_tag" | "shopee_id" | "mercadolivre_tag" | "aliexpress_id"> & { awin_id?: string })
+    | null
+    | undefined,
   opcoes: {
     shopeeApiAtiva: boolean;
     amazonCookieAtivo?: boolean;
     mercadoLivreCookieAtivo?: boolean;
     aliexpressApiAtiva?: boolean;
+    awinApiAtiva?: boolean;
     urlOriginal?: string | null;
   }
 ): boolean {
@@ -722,6 +737,13 @@ export function linkComTagDoUsuario(
       u.hostname === "s.click.aliexpress.com" &&
       u.searchParams.get("aff_short_key") === id
     );
+  }
+  if (loja === "awin") {
+    if (linkCurtoAwin(url)) {
+      return Boolean(opcoes.awinApiAtiva && tagValida(marca.awin_id) && !linkCurtoAwin(original));
+    }
+    const id = tagValida(marca.awin_id);
+    return Boolean(id) && /(^|\.)awin1\.com$/i.test(u.hostname) && u.searchParams.get("awinaffid") === id;
   }
   return false;
 }

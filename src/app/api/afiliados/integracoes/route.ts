@@ -8,10 +8,13 @@ import {
 import {
   encurtarAliExpress,
   encurtarAmazonSiteStripe,
+  encurtarAwin,
   encurtarMercadoLivre,
   limparCachesAfiliadoApis,
 } from "@/lib/afiliado-apis";
-import { lerTagMercadoLivre } from "@/lib/afiliado";
+import { lerTagMercadoLivre, tagValida } from "@/lib/afiliado";
+import { parsearMapaAnunciantesAwin, validarMapaAnunciantesAwin } from "@/lib/awin-utils";
+import { getDb } from "@/lib/db";
 
 export const dynamic = "force-dynamic";
 
@@ -26,7 +29,7 @@ export async function PATCH(req: Request) {
 
   const body = (await req.json().catch(() => ({}))) as {
     marca_id?: string;
-    plataforma?: "amazon" | "mercadolivre" | "aliexpress" | "playwright";
+    plataforma?: "amazon" | "mercadolivre" | "aliexpress" | "awin" | "playwright";
     cookie?: string;
     csrf?: string;
     tag?: string;
@@ -34,6 +37,9 @@ export async function PATCH(req: Request) {
     app_key?: string;
     app_secret?: string;
     tracking_id?: string;
+    api_token?: string;
+    advertiser_map?: string;
+    publisher_id?: string;
     playwright_url?: string;
     auto_cookie_refresh_enabled?: boolean;
     browser_user_agent?: string;
@@ -119,6 +125,61 @@ export async function PATCH(req: Request) {
     if (body.testar && cfg.aliexpress_app_key && cfg.aliexpress_app_secret && cfg.aliexpress_tracking_id) {
       const urlTeste = (body.url_teste || "").trim() || "https://pt.aliexpress.com/item/1005006000000000.html";
       teste = await encurtarAliExpress(urlTeste, marcaId);
+    }
+  } else if (plataforma === "awin") {
+    if (body.limpar) {
+      salvarConfigAfiliadoApis(
+        {
+          awin_api_token: "",
+          awin_advertiser_map: "",
+        },
+        marcaId
+      );
+    } else {
+      if (body.advertiser_map !== undefined) {
+        const validacao = validarMapaAnunciantesAwin(body.advertiser_map);
+        if (!validacao.ok) {
+          return NextResponse.json(
+            { erro: validacao.erros[0] || "Mapeamento de Anunciantes invalido." },
+            { status: 400 }
+          );
+        }
+      }
+      const updates: Parameters<typeof salvarConfigAfiliadoApis>[0] = {};
+      if (body.api_token !== undefined && body.api_token.trim()) {
+        updates.awin_api_token = body.api_token.trim();
+      }
+      if (body.advertiser_map !== undefined) {
+        updates.awin_advertiser_map = body.advertiser_map.trim();
+      }
+      salvarConfigAfiliadoApis(updates, marcaId);
+    }
+    limparCachesAfiliadoApis();
+
+    const cfg = getConfigAfiliadoApis(marcaId);
+    if (body.testar && cfg.awin_api_token) {
+      let publisherId = tagValida(body.publisher_id);
+      if (!publisherId) {
+        const row = (
+          marcaId
+            ? getDb().prepare("SELECT awin_id FROM marcas WHERE id = ?").get(marcaId)
+            : getDb().prepare("SELECT awin_id FROM marcas ORDER BY criado_em ASC LIMIT 1").get()
+        ) as { awin_id?: string } | undefined;
+        publisherId = tagValida(row?.awin_id);
+      }
+      const mapa = parsearMapaAnunciantesAwin(cfg.awin_advertiser_map);
+      const primeiro = Object.entries(mapa)[0];
+      if (!publisherId) {
+        teste = { ok: false, erro: "Informe e salve seu Publisher ID da Awin acima para testar o deep link tidd.ly." };
+      } else if (!primeiro && !(body.url_teste || "").trim()) {
+        teste = {
+          ok: false,
+          erro: "Token salvo! Adicione ao menos um anunciante no Mapeamento (ex: magazineluiza.com.br:17729) para testar o tidd.ly.",
+        };
+      } else {
+        const urlTeste = (body.url_teste || "").trim() || `https://${primeiro[0]}/`;
+        teste = await encurtarAwin(urlTeste, publisherId, marcaId);
+      }
     }
   } else if (plataforma === "playwright") {
     const updates: Parameters<typeof salvarConfigAfiliadoApis>[0] = {};

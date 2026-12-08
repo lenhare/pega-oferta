@@ -1,13 +1,25 @@
 import crypto from "node:crypto";
-import type { LojaDetectada } from "./afiliado";
+import { tagValida, type LojaDetectada } from "./afiliado";
 import {
   aliexpressApiAtiva,
   amazonCookieAtivo,
+  getConfigAfiliadoApis,
   gravarCfgMarca,
   lerCfgMarca,
   mercadoLivreCookieAtivo,
 } from "./afiliado-config";
-import { encurtarAliExpress, encurtarAmazonSiteStripe, encurtarMercadoLivre } from "./afiliado-apis";
+import {
+  encurtarAliExpress,
+  encurtarAmazonSiteStripe,
+  encurtarAwin,
+  encurtarMercadoLivre,
+} from "./afiliado-apis";
+import {
+  buscarAdvertiserIdAwin,
+  montarDeepLinkAwin,
+  parsearMapaAnunciantesAwin,
+} from "./awin-utils";
+import { getDb } from "./db";
 
 /**
  * Shopee Affiliate Open API (Brasil) — suporta credenciais por marca (com fallback global).
@@ -192,6 +204,45 @@ export async function finalizarLinkAfiliado<
       return { ...conv, urlAfiliado: r.link, convertido: true };
     }
     return conv;
+  }
+
+  // Awin: aceita links awin1.com ou dominios configurados no Mapeamento de Anunciantes -> deep link tidd.ly
+  if (conv.loja === "awin" || conv.loja === "outra") {
+    const publisherRow = (
+      marcaId
+        ? getDb().prepare("SELECT awin_id FROM marcas WHERE id = ?").get(marcaId)
+        : getDb().prepare("SELECT awin_id FROM marcas ORDER BY criado_em ASC LIMIT 1").get()
+    ) as { awin_id?: string } | undefined;
+    const publisherId = tagValida(publisherRow?.awin_id);
+
+    if (publisherId) {
+      const cfg = getConfigAfiliadoApis(marcaId, true);
+      const mapa = parsearMapaAnunciantesAwin(cfg.awin_advertiser_map);
+      const encontrado =
+        buscarAdvertiserIdAwin(conv.urlAfiliado, mapa) ||
+        buscarAdvertiserIdAwin(urlProduto, mapa);
+
+      if (encontrado) {
+        if (cfg.awin_api_token) {
+          const r = await encurtarAwin(
+            encontrado.destinationUrl,
+            publisherId,
+            marcaId,
+            undefined,
+            encontrado.advertiserId
+          );
+          if (r.ok) {
+            return { ...conv, loja: "awin" as LojaDetectada, urlAfiliado: r.link, convertido: true };
+          }
+        }
+        return {
+          ...conv,
+          loja: "awin" as LojaDetectada,
+          urlAfiliado: montarDeepLinkAwin(publisherId, encontrado.advertiserId, encontrado.destinationUrl),
+          convertido: true,
+        };
+      }
+    }
   }
 
   return conv;

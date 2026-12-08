@@ -25,6 +25,13 @@ interface IntegracoesStatus {
     app_key: string;
     tracking_id: string;
   };
+  awin: {
+    configurado: boolean;
+    proprio?: boolean;
+    tem_token: boolean;
+    advertiser_map: string;
+    total_anunciantes: number;
+  };
   playwright: {
     url: string;
     env_url: string;
@@ -451,6 +458,156 @@ export function AliExpressApiCard({ marcaId }: { marcaId?: string }) {
           <span>{salvando ? "Testando..." : "Salvar e testar"}</span>
         </button>
         {configurado && (
+          <button
+            type="button"
+            onClick={() => salvar(true)}
+            disabled={salvando}
+            className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-linha px-2.5 text-xs font-medium text-tinta-2 hover:bg-fundo"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Limpar</span>
+          </button>
+        )}
+      </div>
+      {msg && (
+        <p className={`mt-2 break-all text-[11.5px] font-semibold ${msg.ok ? "text-ok" : "text-erro"}`}>{msg.texto}</p>
+      )}
+    </div>
+  );
+}
+
+/** Awin Link Builder API (por marca): gera deep links curtos https://tidd.ly/... */
+export function AwinApiCard({ marcaId, publisherId }: { marcaId?: string; publisherId?: string }) {
+  const [apiToken, setApiToken] = useState("");
+  const [advertiserMap, setAdvertiserMap] = useState("");
+  const [totalAnunciantes, setTotalAnunciantes] = useState(0);
+  const [configurado, setConfigurado] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  useEffect(() => {
+    setMsg(null);
+    setApiToken("");
+    const qs = marcaId ? `?marca_id=${encodeURIComponent(marcaId)}` : "";
+    fetch(`/api/afiliados/integracoes${qs}`)
+      .then((r) => r.json())
+      .then((d: IntegracoesStatus) => {
+        if (d.awin) {
+          setConfigurado(Boolean(d.awin.configurado));
+          setAdvertiserMap(d.awin.advertiser_map || "");
+          setTotalAnunciantes(Number(d.awin.total_anunciantes) || 0);
+        }
+      })
+      .catch(() => {});
+  }, [marcaId]);
+
+  async function salvar(limpar = false) {
+    setSalvando(true);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/afiliados/integracoes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          marca_id: marcaId,
+          plataforma: "awin",
+          api_token: limpar ? "" : apiToken,
+          advertiser_map: limpar ? "" : advertiserMap,
+          publisher_id: publisherId || "",
+          limpar,
+          testar: !limpar,
+        }),
+      });
+      const d = (await r.json()) as IntegracoesStatus & {
+        erro?: string;
+        teste?: { ok: boolean; link?: string; erro?: string } | null;
+      };
+      if (!r.ok) {
+        setMsg({ ok: false, texto: d.erro || "Não foi possível salvar a configuração da Awin." });
+        return;
+      }
+      setConfigurado(Boolean(d.awin?.configurado));
+      setTotalAnunciantes(Number(d.awin?.total_anunciantes) || 0);
+      setApiToken("");
+      if (limpar) {
+        setAdvertiserMap("");
+        setMsg({ ok: true, texto: "Token e mapeamento removidos desta marca." });
+      } else if (d.teste?.ok) {
+        setMsg({ ok: true, texto: `Funcionando! Deep link de teste: ${d.teste.link}` });
+      } else if (d.teste) {
+        setMsg({ ok: false, texto: `Salvo, mas o teste falhou: ${d.teste.erro}` });
+      } else {
+        setMsg({ ok: true, texto: "Configuração da Awin salva." });
+      }
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-[12px] border border-linha bg-fundo/70 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-xs font-bold text-tinta">
+          <KeyRound className="h-3.5 w-3.5" /> API oficial Awin (Deep Link tidd.ly)
+        </p>
+        <span className={`selo ${configurado ? "selo-ok" : "selo-alerta"}`}>
+          {configurado ? "ligada" : "desligada"}
+        </span>
+      </div>
+      <p className="mb-2.5 text-[11.5px] leading-snug text-tinta-3">
+        Credenciais isoladas desta marca. Gera deep links curtos <code>https://tidd.ly/...</code> pela API Link Builder
+        da Awin usando seu Token OAuth2 e o mapeamento de anunciantes.
+      </p>
+      <div className="space-y-2.5">
+        <div>
+          <label className="mb-1 block text-[11px] font-semibold text-tinta-2">
+            Token de API (OAuth2 Bearer Token)
+          </label>
+          <input
+            type="password"
+            value={apiToken}
+            onChange={(e) => setApiToken(e.target.value)}
+            placeholder={
+              configurado ? "Token salvo (deixe vazio para manter)" : "Cole seu OAuth2 Bearer Token da Awin"
+            }
+            className="campo font-mono text-xs"
+            autoComplete="off"
+          />
+        </div>
+        <div>
+          <div className="mb-1 flex items-center justify-between gap-2">
+            <label className="block text-[11px] font-semibold text-tinta-2">
+              Mapeamento de Anunciantes
+            </label>
+            {totalAnunciantes > 0 && (
+              <span className="text-[10.5px] font-semibold text-tinta-3">
+                {totalAnunciantes} {totalAnunciantes === 1 ? "anunciante" : "anunciantes"}
+              </span>
+            )}
+          </div>
+          <p className="mb-1.5 text-[11px] text-tinta-3">
+            Um por linha. Formato: <code>dominio:ID</code> ou JSON (ex.: <code>{`{"magazineluiza.com.br": 17729}`}</code>).
+          </p>
+          <textarea
+            rows={4}
+            value={advertiserMap}
+            onChange={(e) => setAdvertiserMap(e.target.value)}
+            placeholder={"magazineluiza.com.br:17729\nkabum.com.br:17729\nnike.com.br:17652"}
+            className="campo font-mono text-[11.5px]"
+          />
+        </div>
+      </div>
+      <div className="mt-2.5 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => salvar(false)}
+          disabled={salvando}
+          className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
+        >
+          {salvando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          <span>{salvando ? "Testando..." : "Salvar e testar"}</span>
+        </button>
+        {(configurado || advertiserMap.trim().length > 0) && (
           <button
             type="button"
             onClick={() => salvar(true)}
