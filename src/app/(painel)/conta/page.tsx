@@ -1,11 +1,13 @@
 "use client";
 
 import { useEffect, useState } from "react";
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { PageHeader } from "@/components/ui/page-header";
 import {
   AlertTriangle,
   Check,
+  Image as ImageIcon,
   KeyRound,
   LogOut,
   RotateCcw,
@@ -427,6 +429,28 @@ export default function ContaPage() {
           </form>
         </div>
       )}
+
+      {/* Personalização do Banner de Postagem */}
+      <section className="flex flex-col gap-4 rounded-[18px] border border-linha bg-superficie p-6 shadow-[var(--sombra-card)] sm:flex-row sm:items-center sm:justify-between">
+        <div className="flex items-center gap-3">
+          <span className="grid h-10 w-10 shrink-0 place-items-center rounded-[10px] bg-fogo-suave text-fogo">
+            <ImageIcon className="h-5 w-5" />
+          </span>
+          <div>
+            <h2 className="font-display text-lg font-bold text-tinta">Banner de postagem (1080×1080)</h2>
+            <p className="text-xs text-tinta-3">
+              Personalize tema, cores, logo, selo de loja e @ aplicados automaticamente nas postagens de ofertas.
+            </p>
+          </div>
+        </div>
+        <Link
+          href="/banner"
+          className="inline-flex h-10 shrink-0 items-center justify-center gap-2 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto transition hover:bg-acao-forte"
+        >
+          <ImageIcon className="h-4 w-4" />
+          Personalizar banner
+        </Link>
+      </section>
 
       {/* Resetar / Começar de novo */}
       <section className="rounded-[18px] border border-linha bg-superficie p-6 shadow-[var(--sombra-card)]">

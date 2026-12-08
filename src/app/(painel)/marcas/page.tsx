@@ -1,6 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useState } from "react";
+import Link from "next/link";
 import { ShopeeApiCard } from "@/components/shopee-api-card";
 import {
   AliExpressApiCard,
@@ -409,6 +410,12 @@ export default function MarcasPage() {
               <Palette className="h-4 w-4" />
               <span>Logo e @</span>
             </button>
+            <Link
+              href="/banner"
+              className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-linha-forte bg-superficie px-4 text-sm font-semibold text-tinta transition hover:bg-rebaixo"
+            >
+              <span>Banner de postagem</span>
+            </Link>
             <button
               type="button"
               onClick={() => setGavetaNova(true)}

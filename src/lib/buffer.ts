@@ -5,6 +5,7 @@
  */
 import { getDb, type Oferta } from "./db";
 import { gerarArteStory } from "./arte-story";
+import type { BannerPronto } from "./banner-postagem";
 import { textoParaRede } from "./texto-redes";
 
 const API = "https://api.buffer.com";
@@ -260,7 +261,8 @@ export async function publicarOfertaNoBuffer(
   canalId: string,
   rede: string,
   oferta: Oferta,
-  mensagem: string
+  mensagem: string,
+  banner?: BannerPronto | null
 ): Promise<{ ok: boolean; detalhe: string }> {
   try {
     if (!(rede in REDES_BUFFER)) return { ok: false, detalhe: `O pega ainda não publica em ${rede} pelo Buffer.` };
@@ -275,7 +277,11 @@ export async function publicarOfertaNoBuffer(
       input.metadata = { instagram: { type: "story", shouldShareToFeed: false } };
     } else {
       input.text = textoParaRede(rede, oferta, mensagem);
-      if (/^https:\/\//i.test(oferta.imagem_url || "")) input.assets = [{ image: { url: oferta.imagem_url } }];
+      if (banner?.buffer) {
+        input.assets = [{ image: { id: await subirImagem(conta, banner.buffer) } }];
+      } else if (/^https:\/\//i.test(oferta.imagem_url || "")) {
+        input.assets = [{ image: { url: oferta.imagem_url } }];
+      }
       if (rede === "facebook") input.metadata = { facebook: { type: "post" } };
     }
 
