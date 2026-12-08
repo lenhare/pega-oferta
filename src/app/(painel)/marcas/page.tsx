@@ -411,7 +411,7 @@ export default function MarcasPage() {
               <span>Logo e @</span>
             </button>
             <Link
-              href="/banner"
+              href={selecionada ? `/banner?marca_id=${encodeURIComponent(selecionada.id)}` : "/banner"}
               className="inline-flex h-10 items-center gap-2 rounded-[10px] border border-linha-forte bg-superficie px-4 text-sm font-semibold text-tinta transition hover:bg-rebaixo"
             >
               <span>Banner de postagem</span>

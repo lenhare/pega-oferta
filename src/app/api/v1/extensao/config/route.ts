@@ -112,6 +112,11 @@ export async function GET(req: Request) {
     /* Baileys offline: segue com o que ha no banco */
   }
 
+  const banners_por_marca: Record<string, ReturnType<typeof lerConfigBanner>> = {};
+  for (const m of marcas) {
+    banners_por_marca[m.id] = lerConfigBanner(m.id);
+  }
+
   return NextResponse.json({
     ok: true,
     identidade: {
@@ -121,7 +126,8 @@ export async function GET(req: Request) {
       logo_data_url: cfg.logo_data_url,
       modo_teste: cfg.modo_teste,
     },
-    banner: lerConfigBanner(),
+    banner: lerConfigBanner(marcas[0]?.id),
+    banners_por_marca,
     marcas,
     telegram_canais,
     whatsapp_canais,

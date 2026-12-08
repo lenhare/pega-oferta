@@ -14,17 +14,23 @@ const OFERTA_EXEMPLO: DadosOfertaBanner = {
   url_afiliado: "https://www.amazon.com.br/dp/B0EXAMPLE",
 };
 
-/** Previa ao vivo do banner 1080x1080 com a configuracao atual da tela (salva ou nao). */
+/** Previa ao vivo do banner 1080x1080 de uma marca especifica com a configuracao da tela. */
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as {
+    marca_id?: string;
     config?: unknown;
     oferta_id?: string;
     loja_demo?: string;
   };
 
+  const marcaId =
+    typeof body.marca_id === "string" && body.marca_id.trim()
+      ? body.marca_id.trim()
+      : null;
+
   const r =
     body.config === undefined
-      ? { config: lerConfigBanner() }
+      ? { config: lerConfigBanner(marcaId) }
       : validarConfigBanner(body.config);
   if ("erro" in r) {
     return Response.json({ erro: r.erro }, { status: 400 });
@@ -34,11 +40,22 @@ export async function POST(req: Request) {
   const ofertaBanco = (
     body.oferta_id
       ? db.prepare("SELECT * FROM ofertas WHERE id = ?").get(body.oferta_id)
-      : db
-          .prepare(
-            "SELECT * FROM ofertas WHERE length(imagem_url) > 0 AND status != 'descartada' ORDER BY criado_em DESC LIMIT 1"
-          )
-          .get()
+      : marcaId
+        ? db
+            .prepare(
+              "SELECT * FROM ofertas WHERE marca_id = ? AND length(imagem_url) > 0 AND status != 'descartada' ORDER BY criado_em DESC LIMIT 1"
+            )
+            .get(marcaId) ||
+          db
+            .prepare(
+              "SELECT * FROM ofertas WHERE length(imagem_url) > 0 AND status != 'descartada' ORDER BY criado_em DESC LIMIT 1"
+            )
+            .get()
+        : db
+            .prepare(
+              "SELECT * FROM ofertas WHERE length(imagem_url) > 0 AND status != 'descartada' ORDER BY criado_em DESC LIMIT 1"
+            )
+            .get()
   ) as Oferta | undefined;
 
   const base: DadosOfertaBanner = ofertaBanco || OFERTA_EXEMPLO;
@@ -50,6 +67,7 @@ export async function POST(req: Request) {
   try {
     const jpeg = await gerarBannerPostagem(ofertaFinal, {
       config: r.config,
+      marcaId,
       permitirSemFoto: true,
     });
     if (!jpeg) {

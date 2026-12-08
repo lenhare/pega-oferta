@@ -1,6 +1,7 @@
 "use client";
 
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { PageHeader } from "@/components/ui/page-header";
 import {
   BANNER_CONFIG_PADRAO,
@@ -16,12 +17,22 @@ import {
   ChevronRight,
   Download,
   ImagePlus,
+  Layers,
+  Plus,
   RefreshCw,
   RotateCcw,
   Save,
   Sparkles,
   Trash2,
 } from "lucide-react";
+
+interface MarcaBannerItem {
+  id: string;
+  nome: string;
+  slug: string;
+  principal: boolean;
+  tem_kit_proprio: boolean;
+}
 
 interface ExemploOferta {
   id: string;
@@ -52,6 +63,10 @@ const LOJAS_PREVIA = [
 
 export default function BannerPage() {
   const [carregando, setCarregando] = useState(true);
+  const [marcas, setMarcas] = useState<MarcaBannerItem[]>([]);
+  const [marcaAtiva, setMarcaAtiva] = useState<MarcaBannerItem | null>(null);
+  const [ehMarcaPrincipal, setEhMarcaPrincipal] = useState(true);
+
   const [config, setConfig] = useState<BannerConfig>({ ...BANNER_CONFIG_PADRAO });
   const [salvoConfig, setSalvoConfig] = useState<BannerConfig>({ ...BANNER_CONFIG_PADRAO });
   const [identidade, setIdentidade] = useState<IdentidadeInfo>({
@@ -73,28 +88,50 @@ export default function BannerPage() {
   const exemploAtual = exemplos[indice];
   const alterado = JSON.stringify(config) !== JSON.stringify(salvoConfig);
 
-  useEffect(() => {
-    fetch("/api/banner")
-      .then((r) => r.json())
-      .then(
-        (d: {
-          config?: BannerConfig;
-          identidade?: IdentidadeInfo;
-          exemplos?: ExemploOferta[];
-        }) => {
-          if (d.config) {
-            setConfig(d.config);
-            setSalvoConfig(d.config);
-          }
-          if (d.identidade) setIdentidade(d.identidade);
-          if (Array.isArray(d.exemplos)) setExemplos(d.exemplos);
-        }
-      )
-      .catch(() => {
-        setFeedback({ tipo: "erro", texto: "Não foi possível carregar as configurações do banner." });
-      })
-      .finally(() => setCarregando(false));
+  const carregarMarca = useCallback(async (marcaId?: string) => {
+    setCarregando(true);
+    setFeedback(null);
+    try {
+      const qs = marcaId ? `?marca_id=${encodeURIComponent(marcaId)}` : "";
+      const res = await fetch(`/api/banner${qs}`);
+      const d = (await res.json()) as {
+        marcas?: MarcaBannerItem[];
+        marca_ativa?: MarcaBannerItem | null;
+        eh_marca_principal?: boolean;
+        config?: BannerConfig;
+        identidade?: IdentidadeInfo;
+        exemplos?: ExemploOferta[];
+      };
+      if (Array.isArray(d.marcas)) setMarcas(d.marcas);
+      setMarcaAtiva(d.marca_ativa ?? null);
+      setEhMarcaPrincipal(d.eh_marca_principal !== false);
+      if (d.config) {
+        setConfig(d.config);
+        setSalvoConfig(d.config);
+      }
+      if (d.identidade) setIdentidade(d.identidade);
+      setExemplos(Array.isArray(d.exemplos) ? d.exemplos : []);
+      setIndice(0);
+    } catch {
+      setFeedback({ tipo: "erro", texto: "Não foi possível carregar as configurações do banner." });
+    } finally {
+      setCarregando(false);
+    }
   }, []);
+
+  useEffect(() => {
+    const params = new URLSearchParams(window.location.search);
+    const inicial = params.get("marca_id") || undefined;
+    void carregarMarca(inicial);
+  }, [carregarMarca]);
+
+  function trocarMarca(m: MarcaBannerItem) {
+    if (marcaAtiva?.id === m.id) return;
+    const url = new URL(window.location.href);
+    url.searchParams.set("marca_id", m.id);
+    window.history.replaceState(null, "", url.pathname + url.search);
+    void carregarMarca(m.id);
+  }
 
   // Previa ao vivo (debounce de 400ms apos qualquer alteracao)
   useEffect(() => {
@@ -107,6 +144,7 @@ export default function BannerPage() {
           method: "POST",
           headers: { "Content-Type": "application/json" },
           body: JSON.stringify({
+            marca_id: marcaAtiva?.id,
             config,
             oferta_id: exemploAtual?.id,
             loja_demo: lojaDemo,
@@ -128,7 +166,7 @@ export default function BannerPage() {
       cancelado = true;
       clearTimeout(t);
     };
-  }, [carregando, config, exemploAtual?.id, lojaDemo]);
+  }, [carregando, marcaAtiva?.id, config, exemploAtual?.id, lojaDemo]);
 
   useEffect(() => {
     return () => {
@@ -167,7 +205,10 @@ export default function BannerPage() {
       const res = await fetch("/api/banner", {
         method: "PATCH",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(config),
+        body: JSON.stringify({
+          marca_id: marcaAtiva?.id,
+          config,
+        }),
       });
       const d = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -180,11 +221,18 @@ export default function BannerPage() {
       }
       setConfig(d.config);
       setSalvoConfig(d.config);
+      if (marcaAtiva) {
+        setMarcas((lista) =>
+          lista.map((m) => (m.id === marcaAtiva.id ? { ...m, tem_kit_proprio: true } : m))
+        );
+        setMarcaAtiva((atual) => (atual ? { ...atual, tem_kit_proprio: true } : atual));
+      }
+      const nomeMarcaLabel = marcaAtiva?.nome || "sua marca";
       setFeedback({
         tipo: "ok",
         texto: d.config.ativo
-          ? "Banner salvo! As próximas postagens de ofertas sairão com esse visual."
-          : "Configuração salva. O banner automático está desativado.",
+          ? `Kit de banner salvo para ${nomeMarcaLabel}! As próximas postagens dessa marca sairão com esse visual.`
+          : `Configuração salva para ${nomeMarcaLabel}. O banner automático está desativado nessa marca.`,
       });
     } finally {
       setSalvando(false);
@@ -198,23 +246,29 @@ export default function BannerPage() {
 
   function baixarPrevia() {
     if (!previaUrl) return;
+    const slug = marcaAtiva?.slug || "marca";
     const a = document.createElement("a");
     a.href = previaUrl;
-    a.download = `banner-previa-${Date.now()}.jpg`;
+    a.download = `banner-${slug}-${Date.now()}.jpg`;
     document.body.appendChild(a);
     a.click();
     a.remove();
   }
 
   const [corInicioPreview, corFimPreview] = coresGradienteBanner(config);
-  const logoEfetivo = config.logo_data_url || identidade.logo_data_url;
+  const logoHerdado = ehMarcaPrincipal ? identidade.logo_data_url : "";
+  const logoEfetivo = config.logo_data_url || logoHerdado;
+  const arrobaPlaceholder = ehMarcaPrincipal
+    ? identidade.arroba_marca || "@pegaoferta"
+    : `@${(marcaAtiva?.slug || "suamarca").replace(/[^a-z0-9._-]/gi, "")}`;
+  const nomeMarcaPlaceholder = marcaAtiva?.nome || identidade.nome_vitrine || "PEGA-OFERTA";
 
   return (
     <div className="space-y-6">
       <PageHeader
         sobrelinha="Ajustes"
         titulo="Banner de postagem"
-        subtitulo="Gere automaticamente o banner 1080×1080 nas postagens de ofertas (WhatsApp, Telegram e redes), igual ao da extensão — totalmente personalizável."
+        subtitulo="Cada marca tem seu próprio kit de banner 1080×1080 (cores, logo, selo e @), aplicado automaticamente nas postagens de ofertas daquela marca."
         acoes={
           <div className="flex flex-wrap items-center gap-2">
             <button
@@ -232,11 +286,71 @@ export default function BannerPage() {
               className="inline-flex h-10 items-center gap-1.5 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto transition hover:bg-acao-forte disabled:opacity-50"
             >
               <Save className="h-3.5 w-3.5" />
-              {salvando ? "Salvando..." : "Salvar banner"}
+              {salvando ? "Salvando..." : "Salvar kit da marca"}
             </button>
           </div>
         }
       />
+
+      {/* Seletor de Marca — cada marca tem seu proprio kit de banner */}
+      {marcas.length > 0 && (
+        <section className="caixa p-4">
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <Layers className="h-4 w-4 text-tinta-3" />
+              <span className="text-xs font-bold uppercase tracking-wider text-tinta-2">
+                Kit da marca
+              </span>
+            </div>
+            <Link
+              href="/marcas"
+              className="inline-flex items-center gap-1 text-xs font-semibold text-fogo hover:underline"
+            >
+              <Plus className="h-3.5 w-3.5" />
+              Gerenciar / adicionar marca
+            </Link>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-2">
+            {marcas.map((m) => {
+              const selecionada = marcaAtiva?.id === m.id;
+              return (
+                <button
+                  key={m.id}
+                  type="button"
+                  onClick={() => trocarMarca(m)}
+                  className={`inline-flex items-center gap-2 rounded-[11px] border px-3.5 py-2 text-xs font-semibold transition ${
+                    selecionada
+                      ? "border-tinta bg-acao text-acao-texto shadow-sm"
+                      : "border-linha-forte bg-fundo text-tinta hover:bg-rebaixo"
+                  }`}
+                >
+                  <span>{m.nome}</span>
+                  {m.principal && (
+                    <span
+                      className={`rounded-full px-1.5 py-0.5 text-[10px] font-bold ${
+                        selecionada
+                          ? "bg-white/20 text-acao-texto"
+                          : "bg-fogo-suave text-fogo"
+                      }`}
+                    >
+                      Principal
+                    </span>
+                  )}
+                  {m.tem_kit_proprio && (
+                    <span
+                      title="Kit personalizado salvo"
+                      className={`h-2 w-2 rounded-full ${
+                        selecionada ? "bg-ok" : "bg-ok"
+                      }`}
+                    />
+                  )}
+                </button>
+              );
+            })}
+          </div>
+        </section>
+      )}
 
       {feedback && (
         <div
@@ -255,7 +369,7 @@ export default function BannerPage() {
         </div>
       )}
 
-      {/* Toggle principal: ativar/desativar nas postagens */}
+      {/* Toggle principal: ativar/desativar nas postagens desta marca */}
       <section className="caixa flex flex-col gap-4 p-5 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-start gap-3">
           <span
@@ -268,10 +382,10 @@ export default function BannerPage() {
           </span>
           <div>
             <h2 className="text-[15px] font-bold text-tinta">
-              Aplicar banner automaticamente nas postagens de ofertas
+              Aplicar banner nas postagens de {marcaAtiva?.nome || "suas ofertas"}
             </h2>
             <p className="mt-0.5 text-xs text-tinta-3">
-              Quando ativo, ofertas com foto são enviadas com este banner 1080×1080 no WhatsApp, Telegram, Evolution API, Webhook e redes. Se desligado, vai a foto original do produto.
+              Quando ativo, ofertas com foto vinculadas a esta marca são enviadas com este banner 1080×1080 no WhatsApp, Telegram, Evolution API, Webhook e redes. Se desligado, vai a foto original do produto.
             </p>
           </div>
         </div>
@@ -284,7 +398,7 @@ export default function BannerPage() {
             className="h-5 w-5 accent-[var(--fogo)]"
           />
           <span className="text-xs font-bold text-tinta">
-            {config.ativo ? "Ativo nas postagens" : "Desativado"}
+            {config.ativo ? "Ativo nesta marca" : "Desativado"}
           </span>
         </label>
       </section>
@@ -299,7 +413,7 @@ export default function BannerPage() {
             <div className="p-5">
               <h3 className="text-[13px] font-semibold text-tinta">Tema do cabeçalho</h3>
               <p className="mt-0.5 text-xs text-tinta-3">
-                Mesmos temas da extensão Chrome, mais a opção de cores personalizadas.
+                Mesmos temas da extensão Chrome, mais a opção de cores personalizadas para {marcaAtiva?.nome || "esta marca"}.
               </p>
               <div
                 role="radiogroup"
@@ -386,7 +500,7 @@ export default function BannerPage() {
                 <div>
                   <h3 className="text-[13px] font-semibold text-tinta">Selo no topo do banner</h3>
                   <p className="text-xs text-tinta-3">
-                    Exibe sua marca ou o selo colorido da loja parceira à esquerda do cabeçalho.
+                    Exibe a logo/nome de {marcaAtiva?.nome || "sua marca"} ou o selo colorido da loja parceira à esquerda.
                   </p>
                 </div>
                 <label className="inline-flex cursor-pointer items-center gap-2">
@@ -453,9 +567,9 @@ export default function BannerPage() {
                           <div>
                             <p className="text-xs font-semibold text-tinta">
                               {config.logo_data_url
-                                ? "Logo exclusivo do banner"
-                                : identidade.logo_data_url
-                                  ? "Herdando logo da identidade da marca"
+                                ? `Logo próprio de ${marcaAtiva?.nome || "esta marca"}`
+                                : logoHerdado
+                                  ? "Herdando logo da identidade principal"
                                   : "Sem logo (exibirá o nome em texto)"}
                             </p>
                             <p className="text-[11px] text-tinta-3">
@@ -495,7 +609,7 @@ export default function BannerPage() {
                           type="text"
                           value={config.texto_marca}
                           onChange={(e) => mudar("texto_marca", e.target.value)}
-                          placeholder={identidade.nome_vitrine || "PEGA-OFERTA"}
+                          placeholder={nomeMarcaPlaceholder}
                           maxLength={32}
                           className="campo w-full text-sm"
                         />
@@ -548,12 +662,14 @@ export default function BannerPage() {
                   value={config.arroba}
                   onChange={(e) => mudar("arroba", e.target.value)}
                   disabled={!config.exibir_arroba}
-                  placeholder={identidade.arroba_marca || "@pegaoferta"}
+                  placeholder={arrobaPlaceholder}
                   maxLength={35}
                   className="campo w-full font-mono text-sm disabled:opacity-50"
                 />
                 <p className="text-[11px] text-tinta-3">
-                  Deixe vazio para usar o @ configurado na identidade ({identidade.arroba_marca || "@pegaoferta"}).
+                  {ehMarcaPrincipal
+                    ? `Deixe vazio para usar o @ da identidade (${identidade.arroba_marca || "@pegaoferta"}).`
+                    : `Informe o @ específico de ${marcaAtiva?.nome || "esta marca"} (não herda o @ da marca principal).`}
                 </p>
               </div>
 
@@ -580,8 +696,8 @@ export default function BannerPage() {
             <div className="flex flex-wrap items-center justify-between gap-3 p-5">
               <span className="text-xs text-tinta-3">
                 {alterado
-                  ? "Você tem alterações não salvas."
-                  : "Tudo salvo. As próximas postagens já usam este banner."}
+                  ? `Você tem alterações não salvas em ${marcaAtiva?.nome || "esta marca"}.`
+                  : `Tudo salvo para ${marcaAtiva?.nome || "esta marca"}.`}
               </span>
               <div className="flex items-center gap-2">
                 {alterado && (
@@ -603,7 +719,7 @@ export default function BannerPage() {
                   className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-acao px-4 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
                 >
                   <Save className="h-3.5 w-3.5" />
-                  {salvando ? "Salvando..." : "Salvar banner"}
+                  {salvando ? "Salvando..." : "Salvar kit da marca"}
                 </button>
               </div>
             </div>
@@ -615,7 +731,7 @@ export default function BannerPage() {
               <div className="mb-3 flex items-center justify-between gap-2">
                 <div>
                   <h3 className="text-xs font-bold uppercase tracking-wider text-tinta-2">
-                    Prévia ao vivo (1080×1080)
+                    Prévia · {marcaAtiva?.nome || "Banner"} (1080×1080)
                   </h3>
                   {exemploAtual && (
                     <p className="mt-0.5 max-w-[240px] truncate text-[11px] text-tinta-3">

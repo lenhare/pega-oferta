@@ -9,7 +9,11 @@ import { ImageResponse } from "next/og";
 import sharp from "sharp";
 import { getConfigOperacao, type Oferta } from "./db";
 import { fetchSeguro } from "./rede-segura";
-import { lerConfigBanner } from "./banner-config";
+import {
+  buscarMarcaPorId,
+  ehMarcaPrincipal,
+  lerConfigBanner,
+} from "./banner-config";
 import {
   coresGradienteBanner,
   resolverSeloLojaBanner,
@@ -76,11 +80,15 @@ async function logoProntoParaBanner(logo: string): Promise<string> {
 export type DadosOfertaBanner = Pick<
   Oferta,
   "titulo" | "loja" | "desconto_pct" | "imagem_url" | "url_original" | "url_afiliado"
->;
+> & {
+  marca_id?: string | null;
+};
 
 export interface OpcoesGerarBanner {
   /** Override da configuracao (ex.: previa ao vivo antes de salvar). */
   config?: BannerConfig;
+  /** Marca usada para resolver o kit de banner, nome e heranca de identidade. */
+  marcaId?: string | null;
   /** Se true, permite gerar mesmo sem foto do produto (usado na previa). */
   permitirSemFoto?: boolean;
 }
@@ -93,10 +101,16 @@ export async function gerarBannerPostagem(
   oferta: DadosOfertaBanner,
   opcoes: OpcoesGerarBanner = {}
 ): Promise<Buffer | null> {
-  const bannerCfg = opcoes.config ?? lerConfigBanner();
+  const marcaId = (opcoes.marcaId ?? oferta.marca_id ?? "").trim() || null;
+  const principal = ehMarcaPrincipal(marcaId);
+  const marca = marcaId ? buscarMarcaPorId(marcaId) : null;
+
+  const bannerCfg = opcoes.config ?? lerConfigBanner(marcaId);
   const opCfg = getConfigOperacao();
 
-  const logoBruto = bannerCfg.logo_data_url || opCfg.logo_data_url || "";
+  // Marcas secundarias nao herdam a logo nem o @ globais da marca principal
+  const logoBruto =
+    bannerCfg.logo_data_url || (principal ? opCfg.logo_data_url : "") || "";
   const [foto, logo] = await Promise.all([
     fotoDoProdutoParaBanner(oferta.imagem_url || ""),
     bannerCfg.exibir_selo && bannerCfg.origem_selo === "marca" && logoBruto
@@ -112,12 +126,17 @@ export async function gerarBannerPostagem(
   const corFundo = bannerCfg.cor_fundo || "#ffffff";
   const nomeMarca = (
     bannerCfg.texto_marca ||
-    opCfg.nome_vitrine ||
+    marca?.nome ||
+    (principal ? opCfg.nome_vitrine : "") ||
     "PEGA-OFERTA"
   )
     .trim()
     .toUpperCase();
-  const arrobaFinal = (bannerCfg.arroba || opCfg.arroba_marca || "").trim();
+  const arrobaFinal = (
+    bannerCfg.arroba ||
+    (principal ? opCfg.arroba_marca : "") ||
+    ""
+  ).trim();
   const seloLoja =
     bannerCfg.exibir_selo && bannerCfg.origem_selo === "loja"
       ? resolverSeloLojaBanner(oferta.loja, oferta.url_original || oferta.url_afiliado)
@@ -313,10 +332,12 @@ export async function gerarBannerSeAtivo(
   oferta: DadosOfertaBanner
 ): Promise<BannerPronto | null> {
   try {
-    const cfg = lerConfigBanner();
+    const marcaId = (oferta.marca_id || "").trim() || null;
+    const cfg = lerConfigBanner(marcaId);
     if (!cfg.ativo || !oferta.imagem_url) return null;
     const buffer = await gerarBannerPostagem(oferta, {
       config: cfg,
+      marcaId,
       permitirSemFoto: false,
     });
     if (!buffer) return null;
