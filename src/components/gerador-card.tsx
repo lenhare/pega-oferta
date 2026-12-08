@@ -11,6 +11,7 @@ interface OfertaCard {
   preco_antigo: number | null;
   desconto_pct: number | null;
   cupom: string;
+  imagem_url?: string;
 }
 
 const NOMES_LOJAS: Record<string, string> = {
@@ -26,21 +27,43 @@ function brl(v: number) {
   return new Intl.NumberFormat("pt-BR", { style: "currency", currency: "BRL" }).format(v);
 }
 
-function quebrarLinhas(ctx: CanvasRenderingContext2D, texto: string, maxWidth: number): string[] {
-  const palavras = texto.split(" ");
+function quebrarLinhas(ctx: CanvasRenderingContext2D, texto: string, maxWidth: number, maxLinhas = 4): string[] {
+  const palavras = texto.trim().split(/\s+/).filter(Boolean);
   const linhas: string[] = [];
   let atual = "";
-  for (const p of palavras) {
+  let truncou = false;
+  for (let i = 0; i < palavras.length; i++) {
+    const p = palavras[i]!;
     const teste = atual ? `${atual} ${p}` : p;
     if (ctx.measureText(teste).width > maxWidth && atual) {
       linhas.push(atual);
+      if (linhas.length >= maxLinhas) {
+        truncou = true;
+        break;
+      }
       atual = p;
     } else {
       atual = teste;
     }
   }
-  if (atual) linhas.push(atual);
-  return linhas.slice(0, 4);
+  if (!truncou && atual && linhas.length < maxLinhas) linhas.push(atual);
+  if (truncou && linhas.length > 0) {
+    let ultima = linhas[linhas.length - 1]!;
+    while (ultima.length > 3 && ctx.measureText(`${ultima}...`).width > maxWidth) {
+      ultima = ultima.slice(0, -1).trimEnd();
+    }
+    linhas[linhas.length - 1] = `${ultima}...`;
+  }
+  return linhas;
+}
+
+function carregarImagem(src: string): Promise<HTMLImageElement | null> {
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => resolve(img);
+    img.onerror = () => resolve(null);
+    img.src = src;
+  });
 }
 
 export function GeradorCardModal({
@@ -57,6 +80,12 @@ export function GeradorCardModal({
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const [escuro, setEscuro] = useState(true);
   const [arroba, setArroba] = useState(arrobaInicial || "@pegaoferta");
+  const temImagem = Boolean(oferta.imagem_url?.trim());
+  const [mostrarFoto, setMostrarFoto] = useState(temImagem);
+
+  useEffect(() => {
+    setMostrarFoto(Boolean(oferta.imagem_url?.trim()));
+  }, [oferta.id, oferta.imagem_url]);
 
   useEffect(() => {
     const canvas = canvasRef.current;
@@ -64,12 +93,15 @@ export function GeradorCardModal({
     const ctx = canvas.getContext("2d");
     if (!ctx) return;
 
+    let cancelado = false;
     const W = 1080;
     const H = 1920;
     canvas.width = W;
     canvas.height = H;
 
-    const desenhar = (imgLogo?: HTMLImageElement) => {
+    const desenhar = (imgLogo?: HTMLImageElement | null, imgProduto?: HTMLImageElement | null) => {
+      if (cancelado) return;
+
       // Fundo
       ctx.fillStyle = escuro ? "#0d0f12" : "#f5f6f8";
       ctx.fillRect(0, 0, W, H);
@@ -88,9 +120,12 @@ export function GeradorCardModal({
 
       // Card central
       const cardX = 80;
-      const cardY = 260;
+      const cardY = imgProduto ? 170 : 260;
       const cardW = W - 160;
-      const cardH = 1360;
+      const cardH = imgProduto ? 1520 : 1360;
+      const padX = 64;
+      const innerX = cardX + padX;
+      const innerW = cardW - padX * 2;
 
       ctx.fillStyle = escuro ? "#15181d" : "#ffffff";
       ctx.strokeStyle = escuro ? "#262b33" : "#e3e6eb";
@@ -101,123 +136,179 @@ export function GeradorCardModal({
       ctx.stroke();
 
       // Logo + @ no topo do card
-      let topY = cardY + 90;
+      const topY = cardY + (imgProduto ? 76 : 90);
       if (imgLogo) {
-        const size = 92;
+        const size = imgProduto ? 76 : 92;
         ctx.save();
         ctx.beginPath();
-        ctx.roundRect(cardX + 70, topY - 46, size, size, 22);
+        ctx.roundRect(innerX, topY - size / 2, size, size, 20);
         ctx.clip();
-        ctx.drawImage(imgLogo, cardX + 70, topY - 46, size, size);
+        ctx.drawImage(imgLogo, innerX, topY - size / 2, size, size);
         ctx.restore();
         ctx.fillStyle = escuro ? "#eceef2" : "#0f1419";
-        ctx.font = "700 38px sans-serif";
-        ctx.fillText(arroba, cardX + 184, topY + 12);
+        ctx.font = imgProduto ? "700 36px sans-serif" : "700 38px sans-serif";
+        ctx.fillText(arroba, innerX + size + 22, topY + 12);
       } else {
         ctx.fillStyle = escuro ? "#eceef2" : "#0f1419";
-        ctx.font = "700 40px sans-serif";
-        ctx.fillText(arroba, cardX + 70, topY + 12);
+        ctx.font = imgProduto ? "700 38px sans-serif" : "700 40px sans-serif";
+        ctx.fillText(arroba, innerX, topY + 12);
       }
 
       // Badge da loja
+      const badgeY = imgProduto ? cardY + 146 : cardY + 210;
+      const badgeH = imgProduto ? 54 : 62;
       const lojaTxt = NOMES_LOJAS[oferta.loja] || "OFERTA";
+      ctx.font = "700 26px monospace";
+      const lojaBadgeW = Math.max(190, Math.ceil(ctx.measureText(lojaTxt).width) + 64);
       ctx.fillStyle = escuro ? "#18203a" : "#edf1fd";
       ctx.beginPath();
-      ctx.roundRect(cardX + 70, cardY + 210, 320, 62, 31);
+      ctx.roundRect(innerX, badgeY, lojaBadgeW, badgeH, badgeH / 2);
       ctx.fill();
       ctx.fillStyle = escuro ? "#8ea6ff" : "#3e63dd";
-      ctx.font = "700 26px monospace";
-      ctx.fillText(lojaTxt, cardX + 105, cardY + 250);
+      ctx.fillText(lojaTxt, innerX + 32, badgeY + badgeH / 2 + 9);
 
       // Badge de desconto
       if (oferta.desconto_pct) {
+        const descTxt = `-${oferta.desconto_pct}% OFF`;
+        ctx.font = "700 26px monospace";
+        const descBadgeW = Math.max(180, Math.ceil(ctx.measureText(descTxt).width) + 56);
+        const descX = innerX + lojaBadgeW + 18;
         ctx.fillStyle = escuro ? "#13251a" : "#e7f5ec";
         ctx.beginPath();
-        ctx.roundRect(cardX + 410, cardY + 210, 210, 62, 31);
+        ctx.roundRect(descX, badgeY, descBadgeW, badgeH, badgeH / 2);
         ctx.fill();
         ctx.fillStyle = escuro ? "#4ade80" : "#15803d";
-        ctx.font = "700 28px monospace";
-        ctx.fillText(`-${oferta.desconto_pct}% OFF`, cardX + 442, cardY + 250);
+        ctx.fillText(descTxt, descX + 28, badgeY + badgeH / 2 + 9);
+      }
+
+      // Foto do produto (quando disponivel)
+      let tituloY = cardY + 370;
+      if (imgProduto && imgProduto.naturalWidth > 0 && imgProduto.naturalHeight > 0) {
+        const imgBoxY = badgeY + badgeH + 28;
+        const imgBoxH = oferta.cupom ? 450 : 510;
+        const imgPad = 26;
+
+        ctx.fillStyle = "#ffffff";
+        ctx.strokeStyle = escuro ? "rgba(255,255,255,0.12)" : "#e5e7eb";
+        ctx.lineWidth = 2;
+        ctx.beginPath();
+        ctx.roundRect(innerX, imgBoxY, innerW, imgBoxH, 28);
+        ctx.fill();
+        ctx.stroke();
+
+        const maxW = innerW - imgPad * 2;
+        const maxH = imgBoxH - imgPad * 2;
+        const escala = Math.min(maxW / imgProduto.naturalWidth, maxH / imgProduto.naturalHeight);
+        const drawW = imgProduto.naturalWidth * escala;
+        const drawH = imgProduto.naturalHeight * escala;
+        const drawX = innerX + (innerW - drawW) / 2;
+        const drawY = imgBoxY + (imgBoxH - drawH) / 2;
+
+        ctx.save();
+        ctx.beginPath();
+        ctx.roundRect(innerX + 2, imgBoxY + 2, innerW - 4, imgBoxH - 4, 26);
+        ctx.clip();
+        ctx.drawImage(imgProduto, drawX, drawY, drawW, drawH);
+        ctx.restore();
+
+        tituloY = imgBoxY + imgBoxH + 64;
       }
 
       // Titulo do produto
       ctx.fillStyle = escuro ? "#eceef2" : "#0f1419";
-      ctx.font = "700 58px sans-serif";
-      const linhas = quebrarLinhas(ctx, oferta.titulo, cardW - 140);
+      const tituloFontSize = imgProduto ? 44 : 58;
+      const tituloLineHeight = imgProduto ? 58 : 78;
+      ctx.font = `700 ${tituloFontSize}px sans-serif`;
+      const linhas = quebrarLinhas(ctx, oferta.titulo, innerW, imgProduto ? 3 : 4);
       linhas.forEach((l, idx) => {
-        ctx.fillText(l, cardX + 70, cardY + 370 + idx * 78);
+        ctx.fillText(l, innerX, tituloY + idx * tituloLineHeight);
       });
 
       // Preco antigo riscado
-      const precoBaseY = cardY + 780;
-      if (oferta.preco_antigo && oferta.preco_antigo > oferta.preco) {
+      const ultimaLinhaY = tituloY + Math.max(0, linhas.length - 1) * tituloLineHeight;
+      const precoBaseY = imgProduto ? ultimaLinhaY + 74 : cardY + 780;
+      const temAntigo = Boolean(oferta.preco_antigo && oferta.preco_antigo > oferta.preco);
+      if (temAntigo && oferta.preco_antigo) {
         const antigoTxt = `De ${brl(oferta.preco_antigo)}`;
         ctx.fillStyle = escuro ? "#858c98" : "#6b7280";
-        ctx.font = "500 42px monospace";
-        ctx.fillText(antigoTxt, cardX + 70, precoBaseY);
+        ctx.font = imgProduto ? "500 38px monospace" : "500 42px monospace";
+        ctx.fillText(antigoTxt, innerX, precoBaseY);
         const wAntigo = ctx.measureText(antigoTxt).width;
         ctx.strokeStyle = escuro ? "#858c98" : "#6b7280";
         ctx.lineWidth = 4;
         ctx.beginPath();
-        ctx.moveTo(cardX + 70, precoBaseY - 14);
-        ctx.lineTo(cardX + 70 + wAntigo, precoBaseY - 14);
+        ctx.moveTo(innerX, precoBaseY - 13);
+        ctx.lineTo(innerX + wAntigo, precoBaseY - 13);
         ctx.stroke();
       }
 
       // Preco novo gigante
+      const precoNovoY = imgProduto
+        ? precoBaseY + (temAntigo ? 116 : 92)
+        : precoBaseY + 145;
       ctx.fillStyle = escuro ? "#4ade80" : "#15803d";
-      ctx.font = "800 128px sans-serif";
-      ctx.fillText(oferta.preco > 0 ? brl(oferta.preco) : "VER PRECO", cardX + 70, precoBaseY + 145);
+      ctx.font = imgProduto ? "800 108px sans-serif" : "800 128px sans-serif";
+      ctx.fillText(oferta.preco > 0 ? brl(oferta.preco) : "VER PRECO", innerX, precoNovoY);
 
       // Cupom em destaque
       if (oferta.cupom) {
+        const cupomY = imgProduto ? precoNovoY + 46 : precoBaseY + 210;
         ctx.fillStyle = escuro ? "#1b1f25" : "#eef0f3";
         ctx.strokeStyle = escuro ? "#363c46" : "#cdd2da";
         ctx.lineWidth = 3;
         ctx.setLineDash([12, 10]);
         ctx.beginPath();
-        ctx.roundRect(cardX + 70, precoBaseY + 210, cardW - 140, 128, 26);
+        ctx.roundRect(innerX, cupomY, innerW, 124, 26);
         ctx.fill();
         ctx.stroke();
         ctx.setLineDash([]);
 
         ctx.fillStyle = escuro ? "#858c98" : "#6b7280";
         ctx.font = "600 24px monospace";
-        ctx.fillText("USE O CUPOM", cardX + 110, precoBaseY + 258);
+        ctx.fillText("USE O CUPOM", innerX + 36, cupomY + 46);
 
         ctx.fillStyle = escuro ? "#eceef2" : "#0f1419";
-        ctx.font = "700 48px monospace";
-        ctx.fillText(oferta.cupom, cardX + 110, precoBaseY + 312);
+        ctx.font = "700 46px monospace";
+        ctx.fillText(oferta.cupom, innerX + 36, cupomY + 98);
       }
 
       // CTA rodape do card
       ctx.fillStyle = escuro ? "#eceef2" : "#1b1f26";
       ctx.beginPath();
-      ctx.roundRect(cardX + 70, cardY + cardH - 165, cardW - 140, 100, 24);
+      ctx.roundRect(innerX, cardY + cardH - 160, innerW, 96, 24);
       ctx.fill();
       ctx.fillStyle = escuro ? "#0d0f12" : "#ffffff";
       ctx.font = "700 34px sans-serif";
       ctx.textAlign = "center";
-      ctx.fillText("LINK NO GRUPO OU NA BIO", W / 2, cardY + cardH - 103);
+      ctx.fillText("LINK NO GRUPO OU NA BIO", W / 2, cardY + cardH - 100);
       ctx.textAlign = "left";
 
       // Rodape fora do card
       ctx.fillStyle = escuro ? "#858c98" : "#6b7280";
       ctx.font = "500 28px monospace";
       ctx.textAlign = "center";
-      ctx.fillText(`Oferta verificada · ${arroba}`, W / 2, H - 140);
+      ctx.fillText(`Oferta verificada · ${arroba}`, W / 2, H - 120);
       ctx.textAlign = "left";
     };
 
-    if (logoInicial) {
-      const img = new Image();
-      img.onload = () => desenhar(img);
-      img.onerror = () => desenhar();
-      img.src = logoInicial;
-    } else {
-      desenhar();
-    }
-  }, [oferta, escuro, arroba, logoInicial]);
+    const fotoSrc =
+      mostrarFoto && oferta.imagem_url?.trim()
+        ? /^data:image\//i.test(oferta.imagem_url.trim())
+          ? oferta.imagem_url.trim()
+          : `/api/ofertas/${encodeURIComponent(oferta.id)}/imagem`
+        : "";
+
+    Promise.all([
+      logoInicial ? carregarImagem(logoInicial) : Promise.resolve(null),
+      fotoSrc ? carregarImagem(fotoSrc) : Promise.resolve(null),
+    ]).then(([imgLogo, imgProduto]) => {
+      desenhar(imgLogo, imgProduto);
+    });
+
+    return () => {
+      cancelado = true;
+    };
+  }, [oferta, escuro, arroba, logoInicial, mostrarFoto]);
 
   function baixarPng() {
     const canvas = canvasRef.current;
@@ -303,6 +394,18 @@ export function GeradorCardModal({
                   </button>
                 </div>
               </div>
+
+              {temImagem && (
+                <label className="flex cursor-pointer items-center gap-2.5 rounded-[10px] border border-linha bg-superficie px-3 py-2.5 text-xs font-semibold text-tinta">
+                  <input
+                    type="checkbox"
+                    checked={mostrarFoto}
+                    onChange={(e) => setMostrarFoto(e.target.checked)}
+                    className="h-4 w-4 accent-acao"
+                  />
+                  <span>Mostrar imagem do produto</span>
+                </label>
+              )}
             </div>
           </div>
 
