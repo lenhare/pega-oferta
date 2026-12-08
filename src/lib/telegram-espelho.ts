@@ -501,7 +501,7 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
         res.filtradas++;
         continue;
       }
-      if (!ehLojaOficial(oferta.loja) || !passaNosFiltros(oferta.titulo, oferta.preco, marca)) {
+      if ((!ehLojaOficial(oferta.loja) && !(oferta.loja === "awin" && oferta.convertido)) || !passaNosFiltros(oferta.titulo, oferta.preco, marca)) {
         res.filtradas++;
         continue;
       }

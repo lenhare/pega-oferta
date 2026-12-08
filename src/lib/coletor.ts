@@ -753,8 +753,8 @@ async function coletarTelegramPublico(fonte: Fonte, marca: Marca, canal: string)
         res.filtradas++;
         continue;
       }
-      // So link oficial de loja (Amazon, Mercado Livre, Shopee, AliExpress)
-      if (!ehLojaOficial(oferta.loja) || !passaNosFiltros(oferta.titulo, oferta.preco, marca)) {
+      // So link oficial de loja (Amazon, Mercado Livre, Shopee, AliExpress ou Awin convertido)
+      if ((!ehLojaOficial(oferta.loja) && !(oferta.loja === "awin" && oferta.convertido)) || !passaNosFiltros(oferta.titulo, oferta.preco, marca)) {
         res.filtradas++;
         continue;
       }
@@ -922,8 +922,8 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
       const liberarRss = reservarDedup(hashDedup, titulo);
 
       const conv = await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida, marca.id);
-      // So link oficial de loja (Amazon, Mercado Livre, Shopee, AliExpress)
-      if (!ehLojaOficial(conv.loja)) {
+      // So link oficial de loja (Amazon, Mercado Livre, Shopee, AliExpress ou Awin convertido)
+      if (!ehLojaOficial(conv.loja) && !(conv.loja === "awin" && conv.convertido)) {
         res.filtradas++;
         if (typeof liberarRss === "function") liberarRss();
         continue;

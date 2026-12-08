@@ -212,12 +212,24 @@ export async function extrairMetadadosUrl(
     return { ...VAZIO };
   }
 
-  const loja = detectarLoja(urlStr);
+  // Se for link awin1.com/cread.php?ued=..., extrai a URL real do produto para raspar titulo, preco e foto
+  let alvo = urlStr;
+  try {
+    const u = new URL(urlStr);
+    if (/(^|\.)awin1\.com$/i.test(u.hostname)) {
+      const ued = (u.searchParams.get("ued") || u.searchParams.get("p") || "").trim();
+      if (ued && /^https?:\/\//i.test(ued)) alvo = ued;
+    }
+  } catch {
+    /* segue com urlStr */
+  }
+
+  const loja = detectarLoja(alvo);
   let meta: MetadadosProduto = { ...VAZIO };
 
   // 1. Shopee: API oficial primeiro (instantanea e sem bloqueio)
   if (loja === "shopee") {
-    const apiMeta = await extrairShopeeViaApi(urlStr, marcaId);
+    const apiMeta = await extrairShopeeViaApi(alvo, marcaId);
     if (apiMeta && (apiMeta.imagemUrl || apiMeta.tituloPagina || apiMeta.precoAtual > 0)) {
       meta = mesclarMetadados(meta, apiMeta);
       if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
@@ -245,18 +257,16 @@ export async function extrairMetadadosUrl(
   // Remove Accept-Encoding manual para o fetch nativo do Node descomprimir gzip/br corretamente
   delete headers["Accept-Encoding"];
 
-  const resp = await buscarHtmlComHeaders(urlStr, headers, 10_000);
+  const resp = await buscarHtmlComHeaders(alvo, headers, 10_000);
   if (resp.ok && !resp.bloqueado && resp.html) {
     meta = mesclarMetadados(meta, extrairMetadadosDeHtml(resp.html, resp.finalUrl));
   }
 
-  // 2b. Se faltou foto ou preco com Chrome UA (ex.: 503 ou verificacao de conta), tenta UA de previa social
-  const tentarSocial =
-    (loja === "amazon" || loja === "mercadolivre" || loja === "aliexpress") &&
-    (!meta.imagemUrl || !meta.precoAtual);
+  // 2b. Se faltou foto ou preco com Chrome UA (ex.: 403/503, Cloudflare ou verificacao de conta), tenta UA de previa social
+  const tentarSocial = !meta.imagemUrl || !meta.precoAtual;
   if (tentarSocial) {
     const respSocial = await buscarHtmlComHeaders(
-      urlStr,
+      alvo,
       {
         "User-Agent": "WhatsApp/2.24.16.76 A",
         Accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8",
@@ -269,16 +279,16 @@ export async function extrairMetadadosUrl(
     }
   }
 
-  // 3. Fallback via Playwright se faltou imagem, titulo ou preco
+  // 3. Fallback via Playwright se faltou imagem, titulo ou preco (inclui lojas Awin / genericas protegidas por JS/WAF)
   const incompleto = !meta.imagemUrl || !meta.tituloPagina || !meta.precoAtual;
-  if (incompleto && (loja === "mercadolivre" || loja === "shopee" || loja === "aliexpress" || loja === "amazon")) {
-    const pwMeta = await extrairViaPlaywright(urlStr, loja, marcaId);
+  if (incompleto) {
+    const pwMeta = await extrairViaPlaywright(alvo, loja, marcaId);
     meta = mesclarMetadados(meta, pwMeta);
   }
 
   // 4. Ultimo recurso para titulo: extrai do slug da URL se nao conseguiu ler a pagina
   if (!meta.tituloPagina) {
-    const slugTitle = extrairTituloDoSlugUrl(urlStr);
+    const slugTitle = extrairTituloDoSlugUrl(alvo);
     if (slugTitle) meta.tituloPagina = slugTitle;
   }
 

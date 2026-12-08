@@ -153,6 +153,21 @@ export async function PATCH(req: Request) {
         updates.awin_advertiser_map = body.advertiser_map.trim();
       }
       salvarConfigAfiliadoApis(updates, marcaId);
+
+      // Persiste tambem o Publisher ID na tabela marcas para que "Salvar e testar" ja deixe tudo salvo
+      const pubLimpo = tagValida(body.publisher_id);
+      if (pubLimpo) {
+        if (marcaId) {
+          getDb().prepare("UPDATE marcas SET awin_id = ? WHERE id = ?").run(pubLimpo, marcaId);
+        } else {
+          const primeira = getDb().prepare("SELECT id FROM marcas ORDER BY criado_em ASC LIMIT 1").get() as
+            | { id: string }
+            | undefined;
+          if (primeira?.id) {
+            getDb().prepare("UPDATE marcas SET awin_id = ? WHERE id = ?").run(pubLimpo, primeira.id);
+          }
+        }
+      }
     }
     limparCachesAfiliadoApis();
 

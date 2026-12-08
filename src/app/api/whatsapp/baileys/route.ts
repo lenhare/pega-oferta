@@ -103,7 +103,15 @@ export async function POST(req: Request) {
       headers: headers(),
       body: JSON.stringify(body),
     });
-    const data = await res.json().catch(() => ({}));
+    const data = (await res.json().catch(() => ({}))) as { erro?: string };
+    if (res.status === 404 && (acao === "adicionar_canal" || acao === "remover_canal")) {
+      return NextResponse.json(
+        {
+          erro: "O serviço local do WhatsApp ainda está rodando na versão antiga (sem suporte a canais). Reinicie o serviço (feche e rode npm run tudo novamente).",
+        },
+        { status: 503 }
+      );
+    }
     return NextResponse.json(data, { status: res.status });
   } catch {
     return NextResponse.json(
