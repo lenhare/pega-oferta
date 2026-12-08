@@ -429,7 +429,7 @@ function extrairChaveCanal(entrada: string): { tipo: "invite" | "jid"; chave: st
   if (isJidNewsletter(limpo)) {
     return { tipo: "jid", chave: limpo };
   }
-  const mUrl = limpo.match(/whatsapp\.com\/channel\/([A-Za-z0-9_-]{8,})/i);
+  const mUrl = limpo.match(/(?:whatsapp\.com|wa\.me)\/channel\/([A-Za-z0-9_-]{8,})/i);
   if (mUrl?.[1]) {
     return { tipo: "invite", chave: mUrl[1] };
   }
@@ -1061,9 +1061,10 @@ const server = http.createServer(async (req, res) => {
             }
           | null
           | undefined;
-        const jid = meta?.id || (parsed.tipo === "jid" ? parsed.chave : "");
+        const jidBruto = String(meta?.id || (parsed.tipo === "jid" ? parsed.chave : "")).trim();
+        const jid = jidBruto && /^\d+$/.test(jidBruto) ? `${jidBruto}@newsletter` : jidBruto;
         if (!jid || !isJidNewsletter(jid)) {
-          return responder(res, 404, {
+          return responder(res, 422, {
             erro: "Não foi possível localizar esse canal do WhatsApp. Confira se o link está correto.",
           });
         }
