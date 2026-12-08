@@ -82,6 +82,11 @@ export default function CuponsPage() {
   const [disparando, setDisparando] = useState(false);
   const [aviso, setAviso] = useState<string | null>(null);
   const inputFundoRef = useRef<HTMLInputElement | null>(null);
+  const gavetaAbertaRef = useRef(false);
+
+  useEffect(() => {
+    gavetaAbertaRef.current = Boolean(cupomDisparo);
+  }, [cupomDisparo]);
 
   const carregar = useCallback(async () => {
     const [resCup, resWa, resCfg, resPad] = await Promise.all([
@@ -115,7 +120,7 @@ export default function CuponsPage() {
       if (typeof c.config?.logo_data_url === "string") setLogoProjeto(c.config.logo_data_url);
     }
 
-    if (resPad && resPad.ok) {
+    if (resPad && resPad.ok && !gavetaAbertaRef.current) {
       const p = (await resPad.json()) as {
         padrao?: PadraoCupomClient;
         linksResolvidos?: Record<string, string>;
@@ -208,12 +213,41 @@ export default function CuponsPage() {
     reader.readAsDataURL(file);
   }
 
+  function extrairTemplateDaMensagem(texto: string): string {
+    let tpl = texto;
+    if (cupomDisparo) {
+      const codigo = cupomDisparo.codigo.trim();
+      if (codigo && !tpl.includes("{codigo}")) {
+        tpl = tpl.replaceAll(codigo, "{codigo}");
+        tpl = tpl.replaceAll(codigo.toUpperCase(), "{codigo}");
+      }
+      const link = linkCupom.trim();
+      if (link && !tpl.includes("{link}")) {
+        tpl = tpl.replaceAll(link, "{link}");
+      }
+      const nomeLoja = (ESTILOS_LOJA[cupomDisparo.loja] || ESTILOS_LOJA.outra).nome;
+      if (nomeLoja && !tpl.includes("{loja}")) {
+        tpl = tpl.replaceAll(nomeLoja, "{loja}");
+      }
+      const arr = arroba.trim();
+      if (arr && !tpl.includes("{arroba}")) {
+        tpl = tpl.replaceAll(arr, "{arroba}");
+      }
+    }
+    return tpl;
+  }
+
   async function salvarMeuPadrao() {
     setSalvandoPadrao(true);
     setPadraoSalvoMsg(null);
     try {
+      const templateFinal = mensagemEditadaManual
+        ? extrairTemplateDaMensagem(mensagemTexto)
+        : padrao.templateMensagem;
+
       const payload: PadraoCupomClient = {
         ...padrao,
+        templateMensagem: templateFinal,
         linksPorLoja: cupomDisparo
           ? { ...padrao.linksPorLoja, [cupomDisparo.loja]: linkCupom.trim() }
           : padrao.linksPorLoja,
@@ -223,15 +257,21 @@ export default function CuponsPage() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(payload),
       });
+      const d = (await res.json().catch(() => ({}))) as {
+        erro?: string;
+        padrao?: PadraoCupomClient;
+        linksResolvidos?: Record<string, string>;
+      };
       if (res.ok) {
-        const d = (await res.json()) as {
-          padrao?: PadraoCupomClient;
-          linksResolvidos?: Record<string, string>;
-        };
         if (d.padrao) setPadrao(d.padrao);
         if (d.linksResolvidos) setLinksResolvidos(d.linksResolvidos);
+        setMensagemEditadaManual(false);
         setPadraoSalvoMsg("Padrão de arte e mensagem salvo para os próximos cupons.");
+      } else {
+        setPadraoSalvoMsg(d.erro || `Não foi possível salvar o padrão (HTTP ${res.status}).`);
       }
+    } catch {
+      setPadraoSalvoMsg("Erro de conexão ao salvar o padrão.");
     } finally {
       setSalvandoPadrao(false);
     }
