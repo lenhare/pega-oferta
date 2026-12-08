@@ -46,7 +46,7 @@ const NIVEIS: Array<{ id: Nivel; nome: string; nota: number | null; texto: strin
   { id: "personalizado", nome: "Do meu jeito", nota: null, texto: "Você escolhe a nota mínima." },
 ];
 
-const NOME_LOJA: Record<string, string> = { amazon: "Amazon", mercadolivre: "Mercado Livre", shopee: "Shopee", aliexpress: "AliExpress" };
+const NOME_LOJA: Record<string, string> = { amazon: "Amazon", mercadolivre: "Mercado Livre", shopee: "Shopee", aliexpress: "AliExpress", awin: "Awin" };
 
 function Secao({ titulo, texto, children }: { titulo: string; texto?: string; children: React.ReactNode }) {
   return (

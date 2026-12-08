@@ -5,7 +5,7 @@
  */
 import { getDb } from "./db";
 import { NICHOS_POR_ID } from "./nichos";
-import { ehLojaOficial, type LojaOficial } from "./afiliado";
+import { ehLojaPermitida, type LojaPermitida } from "./afiliado";
 
 export type NivelSelecao = "tudo" | "boas" | "bombas" | "personalizado";
 
@@ -15,7 +15,7 @@ export interface RegrasRedes {
   nivel: NivelSelecao;
   nota_min: number;
   nichos: string[];
-  lojas: LojaOficial[];
+  lojas: LojaPermitida[];
   desconto_min: number;
   preco_min: number;
   preco_max: number;
@@ -62,7 +62,7 @@ export function validarRegras(bruto: unknown): { regras: RegrasRedes } | { erro:
       nivel,
       nota_min: nivel === "personalizado" ? num(b.nota_min, 60, 0, 100) : NOTA_DO_NIVEL[nivel],
       nichos: Array.isArray(b.nichos) ? Array.from(new Set(b.nichos.map(String).filter((n) => NICHOS_POR_ID.has(n)))) : [],
-      lojas: Array.isArray(b.lojas) ? Array.from(new Set(b.lojas.map(String).filter((l): l is LojaOficial => ehLojaOficial(l)))) : [],
+      lojas: Array.isArray(b.lojas) ? Array.from(new Set(b.lojas.map(String).filter((l): l is LojaPermitida => ehLojaPermitida(l)))) : [],
       desconto_min: num(b.desconto_min, 0, 0, 95),
       preco_min,
       preco_max,

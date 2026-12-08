@@ -7,7 +7,7 @@ import { lerRegrasRedes, type RegrasRedes } from "./regras-redes";
 
 /** Canais das outras redes entram na esteira como "buffer:<id do canal>" (ver lib/buffer). */
 const PREFIXO_REDE = "buffer:";
-import { detectarLoja, ehLojaOficial, linkDeLojaOficial, type LojaOficial } from "./afiliado";
+import { detectarLoja, ehLojaPermitida, linkDeLojaOficial, type LojaPermitida } from "./afiliado";
 import { formatarMensagemOferta } from "./parser";
 
 /** manual: a fila do grupo enche sozinha e voce manda. auto: manda sozinho no ritmo do grupo. */
@@ -24,8 +24,8 @@ export interface GrupoAuto {
   por_ciclo: number;
   /** De quantos em quantos minutos manda. */
   intervalo_envio_min: number;
-  /** Lojas aceitas (vazio = todas as oficiais). */
-  lojas: LojaOficial[];
+  /** Lojas aceitas (vazio = todas as permitidas). */
+  lojas: LojaPermitida[];
   preco_min: number;
   /** 0 = sem teto. */
   preco_max: number;
@@ -226,7 +226,7 @@ function paraGrupo(l: LinhaGrupo): GrupoAuto {
     desconto_min: Number(l.desconto_min) || 0,
     por_ciclo: Math.max(1, Number(l.por_ciclo) || 1),
     intervalo_envio_min: Math.max(1, Number(l.intervalo_envio_min) || 5),
-    lojas: (l.lojas || "").split(",").filter((x): x is LojaOficial => ehLojaOficial(x)),
+    lojas: (l.lojas || "").split(",").filter((x): x is LojaPermitida => ehLojaPermitida(x)),
     preco_min: Number(l.preco_min) || 0,
     preco_max: Number(l.preco_max) || 0,
     ativo: Boolean(l.ativo),
@@ -296,7 +296,7 @@ export function atualizarGrupo(
       1,
       Math.round(num(parcial.intervalo_envio_min ?? atual.intervalo_envio_min, atual.intervalo_envio_min))
     ),
-    lojas: parcial.lojas !== undefined ? parcial.lojas.filter((x) => ehLojaOficial(x)) : atual.lojas,
+    lojas: parcial.lojas !== undefined ? parcial.lojas.filter((x) => ehLojaPermitida(x)) : atual.lojas,
     preco_min: num(parcial.preco_min ?? atual.preco_min, atual.preco_min),
     preco_max: num(parcial.preco_max ?? atual.preco_max, atual.preco_max),
     ativo: parcial.ativo !== undefined ? parcial.ativo : atual.ativo,
@@ -411,6 +411,7 @@ const NOME_LOJA: Record<string, string> = {
   mercadolivre: "Mercado Livre",
   shopee: "Shopee",
   aliexpress: "AliExpress",
+  awin: "Awin",
 };
 
 /** Destino das outras redes (canal do Buffer). */

@@ -1,6 +1,6 @@
 import { NextResponse } from "next/server";
 import { NICHOS } from "@/lib/nichos";
-import { LOJAS_OFICIAIS } from "@/lib/afiliado";
+import { LOJAS_PERMITIDAS } from "@/lib/afiliado";
 import { ehDestinoRede, listarGrupos } from "@/lib/grupos";
 import { lerRegrasRedes, salvarRegrasRedes, validarRegras } from "@/lib/regras-redes";
 import { aplicarRegrasEmTodos, previaDasRegras } from "@/lib/regras-redes-canais";
@@ -12,7 +12,7 @@ function estado() {
   return {
     regras,
     nichos: NICHOS.map((n) => ({ id: n.id, nome: n.nome })),
-    lojas: LOJAS_OFICIAIS,
+    lojas: LOJAS_PERMITIDAS,
     canais: listarGrupos().filter((g) => ehDestinoRede(g.jid)).length,
     previa: previaDasRegras(regras),
   };

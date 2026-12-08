@@ -36,6 +36,14 @@ export function ehLojaOficial(loja: string): loja is LojaOficial {
   return (LOJAS_OFICIAIS as readonly string[]).includes(loja);
 }
 
+/** Lojas disponiveis para filtro nos grupos e redes (lojas oficiais + Awin). */
+export const LOJAS_PERMITIDAS = [...LOJAS_OFICIAIS, "awin"] as const;
+export type LojaPermitida = (typeof LOJAS_PERMITIDAS)[number];
+
+export function ehLojaPermitida(loja: string): loja is LojaPermitida {
+  return (LOJAS_PERMITIDAS as readonly string[]).includes(loja);
+}
+
 function hostDoLink(urlStr: string): string {
   const t = (urlStr || "").trim();
   try {
