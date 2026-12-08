@@ -378,7 +378,11 @@ export function classificarOfertasPendentes(): number {
   const upd = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
   for (const p of pendentes) {
     const nichos = new Set(classificarNichos(p.titulo));
-    if (p.nicho_fonte) nichos.add(p.nicho_fonte);
+    if (p.nicho_fonte) {
+      for (const n of p.nicho_fonte.split(",").map((x) => x.trim()).filter(Boolean)) {
+        if (NICHOS_POR_ID.has(n)) nichos.add(n);
+      }
+    }
     upd.run(Array.from(nichos).join(","), p.id);
   }
   return pendentes.length;

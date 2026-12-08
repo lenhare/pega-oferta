@@ -3,6 +3,7 @@
 import { useCallback, useEffect, useState } from "react";
 import { PageHeader } from "@/components/ui/page-header";
 import { Gaveta } from "@/components/ui/gaveta";
+import { classificarNichos, NICHOS } from "@/lib/nichos";
 import { GeradorCardModal } from "@/components/gerador-card";
 import {
   AlertTriangle,
@@ -34,6 +35,7 @@ interface Oferta {
   cliques: number;
   exemplo: number;
   origem_label?: string;
+  nichos?: string | null;
   criado_em?: string;
 }
 
@@ -358,11 +360,11 @@ export default function OfertasPage() {
             className="campo !min-h-[36px] !h-9 !w-auto !py-1 text-xs"
           >
             <option value="todos">Todos os nichos</option>
-            <option value="tech">Tech &amp; Eletrônicos</option>
-            <option value="casa">Casa &amp; Cozinha</option>
-            <option value="moda">Moda &amp; Esporte</option>
-            <option value="games">Games &amp; PC</option>
-            <option value="mercado">Mercado &amp; Saúde</option>
+            {NICHOS.map((n) => (
+              <option key={n.id} value={n.id}>
+                {n.nome}
+              </option>
+            ))}
           </select>
 
           <select
@@ -394,13 +396,6 @@ export default function OfertasPage() {
 
       {(() => {
         const hojeStr = new Date().toLocaleDateString("pt-BR");
-        const RE_NICHO: Record<string, RegExp> = {
-          tech: /(ssd|fone|iphone|samsung|celular|notebook|tv|monitor|carregador|alexa|kindle|tablet|smartwatch|jbl)/i,
-          casa: /(air\s*fryer|fritadeira|cafeteira|aspirador|panela|ventilador|geladeira|micro|casa|cozinha|cama)/i,
-          moda: /(t[eê]nis|nike|adidas|fila|camiseta|jaqueta|mochila|rel[oó]gio|perfume|esporte)/i,
-          games: /(ps5|playstation|xbox|nintendo|switch|rtx|teclado|mouse|headset|gamer|controle|cadeira)/i,
-          mercado: /(whey|creatina|caf[eé]|fralda|sab[aã]o|shampoo|mercado|cerveja|chocolate|suplemento)/i,
-        };
         const ofertasVisiveis = ofertas.filter((o) => {
           if (periodoFiltro !== "todas") {
             const ehHoje = o.criado_em
@@ -409,8 +404,13 @@ export default function OfertasPage() {
             if (periodoFiltro === "hoje" && !ehHoje) return false;
             if (periodoFiltro === "anteriores" && ehHoje) return false;
           }
-          if (nichoFiltro !== "todos" && RE_NICHO[nichoFiltro]) {
-            if (!RE_NICHO[nichoFiltro].test(o.titulo)) return false;
+          if (nichoFiltro !== "todos") {
+            const salvos = (o.nichos || "")
+              .split(",")
+              .map((x) => x.trim())
+              .filter(Boolean);
+            if (salvos.includes(nichoFiltro)) return true;
+            return classificarNichos(o.titulo).includes(nichoFiltro);
           }
           return true;
         });

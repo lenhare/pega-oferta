@@ -4,9 +4,15 @@ import { parsearTextoOferta } from "@/lib/parser";
 import { jaExisteRecente } from "@/lib/coletor";
 import { registrarCupomAutomatico } from "@/lib/scraper-og";
 import { registrarPrecoHistorico } from "@/lib/db-v3";
+import { classificarOfertasPendentes } from "@/lib/grupos";
 
 export async function GET(req: Request) {
   expirarOfertasAntigas();
+  try {
+    classificarOfertasPendentes();
+  } catch {
+    /* segue sem bloquear listagem */
+  }
   const db = getDb();
   const { searchParams } = new URL(req.url);
   const status = searchParams.get("status");

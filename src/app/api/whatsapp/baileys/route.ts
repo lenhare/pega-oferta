@@ -3,7 +3,7 @@ import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 import { emModoTeste, MSG_MODO_TESTE } from "@/lib/disparador";
 
 const WA_URL = (process.env.WHATSAPP_URL || "http://127.0.0.1:4320").replace(/\/+$/, "");
-const ACOES = new Set(["conectar", "desconectar", "espelho", "enviar"]);
+const ACOES = new Set(["conectar", "desconectar", "espelho", "enviar", "adicionar_canal", "remover_canal"]);
 
 function headers() {
   return { "Content-Type": "application/json", ...cabecalhosWhatsapp() };
@@ -45,11 +45,15 @@ export async function GET(req: Request) {
       return NextResponse.json({ online: false, estado: "offline", grupos: [], instancias: [] });
     }
     const status = (await stRes.json()) as Record<string, unknown>;
-    const gruposData = grRes && grRes.ok ? ((await grRes.json()) as { grupos?: unknown[] }) : { grupos: [] };
+    const gruposData =
+      grRes && grRes.ok
+        ? ((await grRes.json()) as { grupos?: unknown[]; canais?: unknown[] })
+        : { grupos: [], canais: [] };
     return NextResponse.json({
       online: true,
       ...status,
       grupos: gruposData.grupos || [],
+      canais: gruposData.canais || (status.canais as unknown[]) || [],
     });
   } catch {
     return NextResponse.json({
@@ -65,11 +69,14 @@ export async function GET(req: Request) {
 
 export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as {
-    acao?: "conectar" | "desconectar" | "espelho" | "enviar";
+    acao?: "conectar" | "desconectar" | "espelho" | "enviar" | "adicionar_canal" | "remover_canal";
     instancia?: string;
     nova?: boolean;
     nome?: string;
     grupos?: string[];
+    canal?: string;
+    jid?: string;
+    espelhar?: boolean;
     destino?: string;
     texto?: string;
     imagem_url?: string;
@@ -83,8 +90,15 @@ export async function POST(req: Request) {
     return NextResponse.json({ ok: true, simulado: true, detalhe: MSG_MODO_TESTE });
   }
 
+  const rotaWa =
+    acao === "adicionar_canal"
+      ? "canal"
+      : acao === "remover_canal"
+        ? "canal-remover"
+        : acao;
+
   try {
-    const res = await fetch(`${WA_URL}/${acao}`, {
+    const res = await fetch(`${WA_URL}/${rotaWa}`, {
       method: "POST",
       headers: headers(),
       body: JSON.stringify(body),

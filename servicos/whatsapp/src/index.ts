@@ -25,6 +25,7 @@ import makeWASocket, {
   DisconnectReason,
   fetchLatestBaileysVersion,
   isJidGroup,
+  isJidNewsletter,
   S_WHATSAPP_NET,
   useMultiFileAuthState,
   type WASocket,
@@ -36,6 +37,7 @@ const HOST = process.env.WHATSAPP_HOST || "127.0.0.1";
 const PORT = Number(process.env.WHATSAPP_PORT) || 4320;
 const APP_URL = (process.env.APP_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
 const ESPELHO_FILE = path.resolve(process.cwd(), ".espelho.json");
+const CANAIS_FILE = path.resolve(process.cwd(), ".canais.json");
 const INSTANCIAS_FILE = path.resolve(process.cwd(), ".instancias.json");
 const CACHE_GRUPOS_TTL_MS = 5 * 60_000;
 
@@ -98,6 +100,16 @@ interface GrupoInfo {
   instancia: string;
   instancia_nome: string;
   numero: string | null;
+}
+
+interface CanalInfo {
+  jid: string;
+  nome: string;
+  seguidores: number;
+  invite: string;
+  espelhando: boolean;
+  instancia: string;
+  instancia_nome: string;
 }
 
 interface InstanciaWa {
@@ -368,6 +380,115 @@ async function salvarEspelho() {
   await fs.writeFile(ESPELHO_FILE, JSON.stringify([...gruposEspelhados], null, 2), "utf8");
 }
 
+function ehGrupoOuCanal(jid: string): boolean {
+  return Boolean(isJidGroup(jid) || isJidNewsletter(jid));
+}
+
+function carregarCanais(): Map<string, Omit<CanalInfo, "espelhando">> {
+  const mapa = new Map<string, Omit<CanalInfo, "espelhando">>();
+  try {
+    if (fsSync.existsSync(CANAIS_FILE)) {
+      const parsed = JSON.parse(fsSync.readFileSync(CANAIS_FILE, "utf8")) as Array<Omit<CanalInfo, "espelhando">>;
+      if (Array.isArray(parsed)) {
+        for (const c of parsed) {
+          if (c?.jid && isJidNewsletter(c.jid)) {
+            mapa.set(c.jid, {
+              jid: c.jid,
+              nome: c.nome || c.jid,
+              seguidores: Number(c.seguidores) || 0,
+              invite: c.invite || "",
+              instancia: c.instancia || "principal",
+              instancia_nome: c.instancia_nome || "WhatsApp Principal",
+            });
+            if (c.nome) nomesGrupos.set(c.jid, c.nome);
+          }
+        }
+      }
+    }
+  } catch {
+    /* ignora arquivo corrompido */
+  }
+  return mapa;
+}
+
+const canaisConhecidos = carregarCanais();
+
+async function salvarCanais() {
+  await fs.writeFile(CANAIS_FILE, JSON.stringify(Array.from(canaisConhecidos.values()), null, 2), "utf8");
+}
+
+function listarCanais(): CanalInfo[] {
+  return Array.from(canaisConhecidos.values())
+    .map((c) => ({ ...c, espelhando: gruposEspelhados.has(c.jid) }))
+    .sort((a, b) => Number(b.espelhando) - Number(a.espelhando) || a.nome.localeCompare(b.nome));
+}
+
+function extrairChaveCanal(entrada: string): { tipo: "invite" | "jid"; chave: string } | null {
+  const limpo = (entrada || "").trim();
+  if (!limpo) return null;
+  if (isJidNewsletter(limpo)) {
+    return { tipo: "jid", chave: limpo };
+  }
+  const mUrl = limpo.match(/whatsapp\.com\/channel\/([A-Za-z0-9_-]{8,})/i);
+  if (mUrl?.[1]) {
+    return { tipo: "invite", chave: mUrl[1] };
+  }
+  if (/^[A-Za-z0-9_-]{12,}$/.test(limpo) && !limpo.includes("@")) {
+    return { tipo: "invite", chave: limpo };
+  }
+  return null;
+}
+
+async function inscreverCanaisEspelhados(inst: InstanciaWa) {
+  if (!inst.sock || inst.estado !== "conectado") return;
+  const s = inst.sock;
+  const jids = new Set<string>();
+  for (const jid of gruposEspelhados) {
+    if (isJidNewsletter(jid)) jids.add(jid);
+  }
+  for (const jid of canaisConhecidos.keys()) {
+    if (gruposEspelhados.has(jid)) jids.add(jid);
+  }
+  for (const jid of jids) {
+    await s.subscribeNewsletterUpdates(jid).catch(() => {});
+  }
+}
+
+async function registrarCanalPassivo(inst: InstanciaWa, jid: string) {
+  if (!isJidNewsletter(jid) || canaisConhecidos.has(jid)) return;
+  let nome = nomesGrupos.get(jid) || jid;
+  let seguidores = 0;
+  let invite = "";
+  try {
+    const meta = (await inst.sock?.newsletterMetadata("jid", jid)) as
+      | {
+          name?: string;
+          subscribers?: number;
+          invite?: string;
+          thread_metadata?: { name?: { text?: string }; subscribers_count?: string | number; invite?: string };
+        }
+      | null
+      | undefined;
+    if (meta) {
+      nome = meta.name || meta.thread_metadata?.name?.text || nome;
+      seguidores = Number(meta.subscribers ?? meta.thread_metadata?.subscribers_count ?? 0) || 0;
+      invite = meta.invite || meta.thread_metadata?.invite || "";
+    }
+  } catch {
+    /* mantem nome padrao */
+  }
+  nomesGrupos.set(jid, nome);
+  canaisConhecidos.set(jid, {
+    jid,
+    nome,
+    seguidores,
+    invite,
+    instancia: inst.id,
+    instancia_nome: inst.nome,
+  });
+  salvarCanais().catch(() => {});
+}
+
 function normalizarNumero(id?: string | null): string {
   if (!id) return "";
   return id.split(":")[0]!.split("@")[0]!.replace(/\D/g, "");
@@ -592,6 +713,8 @@ async function conectarInstancia(id = "principal", nome?: string) {
         console.log(`[whatsapp:${inst.id}] conectado: ${inst.numero ?? "ok"}`);
         // Pre-aquece o cache de grupos assim que conecta (zero espera na UI!)
         atualizarCacheGrupos(inst, true).catch(() => {});
+        // Renova inscricao de live updates nos canais (@newsletter) espelhados
+        inscreverCanaisEspelhados(inst).catch(() => {});
       }
       if (u.connection === "close") {
         const code = (u.lastDisconnect?.error as { output?: { statusCode?: number } } | undefined)
@@ -635,7 +758,8 @@ async function conectarInstancia(id = "principal", nome?: string) {
       for (const msg of messages || []) {
         const msgId = msg.key?.id;
         const jid = msg.key?.remoteJid || "";
-        if (!msgId || !isJidGroup(jid) || enviadosIds.has(msgId)) continue;
+        if (!msgId || !ehGrupoOuCanal(jid) || enviadosIds.has(msgId)) continue;
+        if (isJidNewsletter(jid)) registrarCanalPassivo(inst, jid).catch(() => {});
         const texto = extrairTextoMsg(msg as { message?: Record<string, unknown> | null });
         if (!texto) continue;
         const item: MsgCache = {
@@ -659,7 +783,7 @@ async function conectarInstancia(id = "principal", nome?: string) {
         const texto = extrairTextoMsg(msg as { message?: Record<string, unknown> | null });
         if (!texto) continue;
 
-        if (!isJidGroup(jid)) {
+        if (!ehGrupoOuCanal(jid)) {
           if (type !== "notify" || msg.key.fromMe) continue;
           if (/(?:quero|procurando|me\s*avisa|avisa\s*quando|alerta\s*de|buscando)/i.test(texto)) {
             const telefone = normalizarNumero(jid);
@@ -677,6 +801,8 @@ async function conectarInstancia(id = "principal", nome?: string) {
           }
           continue;
         }
+
+        if (isJidNewsletter(jid)) registrarCanalPassivo(inst, jid).catch(() => {});
 
         const item: MsgCache = {
           id: msgId,
@@ -832,6 +958,7 @@ const server = http.createServer(async (req, res) => {
         qr: principal.qrDataUrl,
         numero: primeiraConectada?.numero || principal.numero,
         grupos_espelhados: [...gruposEspelhados],
+        canais: listarCanais(),
         instancias: Array.from(instancias.values()).map(resumirInstancia),
       });
     }
@@ -906,7 +1033,93 @@ const server = http.createServer(async (req, res) => {
           grupos.push(g);
         }
       }
-      return responder(res, 200, { grupos });
+      return responder(res, 200, { grupos, canais: listarCanais() });
+    }
+
+    if (req.method === "POST" && rota === "/canal") {
+      const body = await lerJson(req);
+      const entrada = String(body.canal || body.link || body.jid || "").trim();
+      const instParam = String(body.instancia || "").trim() || undefined;
+      const inst = resolverInstanciaParaEnvio(instParam);
+      if (!inst?.sock) {
+        return responder(res, 503, { erro: "WhatsApp desconectado. Conecte primeiro em Conexões." });
+      }
+      const parsed = extrairChaveCanal(entrada);
+      if (!parsed) {
+        return responder(res, 400, {
+          erro: "Informe um link de canal do WhatsApp (ex: https://whatsapp.com/channel/0029Va...) ou JID @newsletter.",
+        });
+      }
+      try {
+        const meta = (await inst.sock.newsletterMetadata(parsed.tipo, parsed.chave)) as
+          | {
+              id?: string;
+              name?: string;
+              subscribers?: number;
+              invite?: string;
+              thread_metadata?: { name?: { text?: string }; subscribers_count?: string | number; invite?: string };
+            }
+          | null
+          | undefined;
+        const jid = meta?.id || (parsed.tipo === "jid" ? parsed.chave : "");
+        if (!jid || !isJidNewsletter(jid)) {
+          return responder(res, 404, {
+            erro: "Não foi possível localizar esse canal do WhatsApp. Confira se o link está correto.",
+          });
+        }
+        const nome =
+          String(body.nome || "").trim() ||
+          meta?.name ||
+          meta?.thread_metadata?.name?.text ||
+          jid;
+        const seguidores = Number(meta?.subscribers ?? meta?.thread_metadata?.subscribers_count ?? 0) || 0;
+        const invite = meta?.invite || meta?.thread_metadata?.invite || (parsed.tipo === "invite" ? parsed.chave : "");
+
+        // Segue o canal e ativa live updates para receber postagens em tempo real
+        await inst.sock.newsletterFollow(jid).catch(() => {});
+        await inst.sock.subscribeNewsletterUpdates(jid).catch(() => {});
+
+        nomesGrupos.set(jid, nome);
+        canaisConhecidos.set(jid, {
+          jid,
+          nome,
+          seguidores,
+          invite,
+          instancia: inst.id,
+          instancia_nome: inst.nome,
+        });
+        await salvarCanais();
+
+        if (body.espelhar !== false) {
+          gruposEspelhados.add(jid);
+          await salvarEspelho();
+        }
+
+        return responder(res, 200, {
+          ok: true,
+          canal: { ...canaisConhecidos.get(jid)!, espelhando: gruposEspelhados.has(jid) },
+          canais: listarCanais(),
+          grupos_espelhados: [...gruposEspelhados],
+        });
+      } catch (e) {
+        return responder(res, 400, {
+          erro: e instanceof Error ? e.message : "Erro ao consultar canal do WhatsApp.",
+        });
+      }
+    }
+
+    if (req.method === "POST" && rota === "/canal-remover") {
+      const body = await lerJson(req);
+      const jid = String(body.jid || "").trim();
+      if (!jid) return responder(res, 400, { erro: "Informe o JID do canal." });
+      canaisConhecidos.delete(jid);
+      gruposEspelhados.delete(jid);
+      await Promise.all([salvarCanais(), salvarEspelho()]);
+      return responder(res, 200, {
+        ok: true,
+        canais: listarCanais(),
+        grupos_espelhados: [...gruposEspelhados],
+      });
     }
 
     if (req.method === "GET" && rota === "/convite") {
@@ -940,6 +1153,13 @@ const server = http.createServer(async (req, res) => {
       for (const jid of gruposEspelhados) {
         if (!anteriores.has(jid)) {
           importadasHistorico += await importarHistoricoGrupo(jid);
+          if (isJidNewsletter(jid)) {
+            for (const inst of instancias.values()) {
+              if (inst.sock && inst.estado === "conectado") {
+                inst.sock.subscribeNewsletterUpdates(jid).catch(() => {});
+              }
+            }
+          }
         }
       }
       return responder(res, 200, {
@@ -1030,4 +1250,12 @@ server.listen(PORT, HOST, () => {
       conectarInstancia(inst.id).catch(() => {});
     }
   }
+  // Renova inscricoes de live updates dos canais (@newsletter) espelhados a cada 5 min
+  setInterval(() => {
+    for (const inst of instancias.values()) {
+      if (inst.sock && inst.estado === "conectado") {
+        inscreverCanaisEspelhados(inst).catch(() => {});
+      }
+    }
+  }, 5 * 60_000);
 });

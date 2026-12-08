@@ -4,7 +4,8 @@ import { ehLojaOficial, ehPaginaDeProduto } from "./afiliado";
 import { jaExisteRecente, passaNosFiltros, reservarDedup } from "./coletor";
 import { registrarCupomAutomatico } from "./scraper-og";
 import { registrarPrecoHistorico } from "./db-v3";
-import { triarTodos } from "./grupos";
+import { getDbGrupos, triarTodos } from "./grupos";
+import { classificarNichos, NICHOS_POR_ID } from "./nichos";
 import { extrairTextoDeMensagemTelegram, normalizarChatIdTelegram, type TelegramBotMessageLike } from "./telegram-bot-parser";
 
 const CHAVE_TOKEN = "telegram_espelho_bot_token";
@@ -19,6 +20,7 @@ export interface GrupoBotTelegram {
   titulo: string;
   tipo: "group" | "supergroup" | "channel";
   username: string;
+  nicho: string;
   espelhando: number;
   total_coletadas: number;
   ultimo_visto: string;
@@ -61,20 +63,37 @@ interface TelegramUpdateApi {
 }
 
 function garantirTabelaTelegramBot() {
-  const db = getDb();
+  const db = getDbGrupos();
   db.exec(`
     CREATE TABLE IF NOT EXISTS telegram_bot_grupos (
       chat_id TEXT PRIMARY KEY,
       titulo TEXT NOT NULL,
       tipo TEXT NOT NULL DEFAULT 'group',
       username TEXT NOT NULL DEFAULT '',
+      nicho TEXT NOT NULL DEFAULT '',
       espelhando INTEGER NOT NULL DEFAULT 0,
       total_coletadas INTEGER NOT NULL DEFAULT 0,
       ultimo_visto TEXT NOT NULL,
       criado_em TEXT NOT NULL
     );
   `);
+  const cols = (db.prepare("PRAGMA table_info(telegram_bot_grupos)").all() as Array<{ name: string }>).map(
+    (c) => c.name
+  );
+  if (!cols.includes("nicho")) {
+    db.exec("ALTER TABLE telegram_bot_grupos ADD COLUMN nicho TEXT NOT NULL DEFAULT ''");
+  }
   return db;
+}
+
+function normalizarNichoTelegram(nicho?: string | null): string {
+  const limpo = (nicho || "").trim();
+  if (!limpo) return "";
+  return limpo
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => NICHOS_POR_ID.has(x))
+    .join(",");
 }
 
 function lerCfg(chave: string): string {
@@ -215,7 +234,8 @@ export async function salvarBotTelegram(opcoes: {
 }
 
 export async function adicionarGrupoBotPorChatId(
-  chatIdBruto: string
+  chatIdBruto: string,
+  nichoBruto?: string
 ): Promise<{ ok: boolean; grupo?: GrupoBotTelegram; erro?: string }> {
   const { token } = obterTokenBotAtual();
   if (!token) {
@@ -256,17 +276,19 @@ export async function adicionarGrupoBotPorChatId(
     const chatId = String(chat.id);
     const titulo = (chat.title || chat.username || chatId).slice(0, 120);
     const username = chat.username || "";
+    const nicho = normalizarNichoTelegram(nichoBruto);
 
     db.prepare(`
-      INSERT INTO telegram_bot_grupos (chat_id, titulo, tipo, username, espelhando, total_coletadas, ultimo_visto, criado_em)
-      VALUES (?, ?, ?, ?, 1, 0, ?, ?)
+      INSERT INTO telegram_bot_grupos (chat_id, titulo, tipo, username, nicho, espelhando, total_coletadas, ultimo_visto, criado_em)
+      VALUES (?, ?, ?, ?, ?, 1, 0, ?, ?)
       ON CONFLICT(chat_id) DO UPDATE SET
         titulo = excluded.titulo,
         tipo = excluded.tipo,
         username = excluded.username,
+        nicho = CASE WHEN excluded.nicho != '' THEN excluded.nicho ELSE telegram_bot_grupos.nicho END,
         espelhando = 1,
         ultimo_visto = excluded.ultimo_visto
-    `).run(chatId, titulo, chat.type, username, agora, agora);
+    `).run(chatId, titulo, chat.type, username, nicho, agora, agora);
 
     const grupo = db
       .prepare("SELECT * FROM telegram_bot_grupos WHERE chat_id = ?")
@@ -283,6 +305,46 @@ export async function adicionarGrupoBotPorChatId(
 export function alternarGrupoBotTelegram(chatId: string, espelhando: boolean): GrupoBotTelegram | null {
   const db = garantirTabelaTelegramBot();
   db.prepare("UPDATE telegram_bot_grupos SET espelhando = ? WHERE chat_id = ?").run(espelhando ? 1 : 0, chatId);
+  return (
+    (db.prepare("SELECT * FROM telegram_bot_grupos WHERE chat_id = ?").get(chatId) as unknown as GrupoBotTelegram) ||
+    null
+  );
+}
+
+export function atualizarNichoGrupoBotTelegram(chatId: string, nichoBruto: string): GrupoBotTelegram | null {
+  const db = garantirTabelaTelegramBot();
+  const nicho = normalizarNichoTelegram(nichoBruto);
+  const atual = db
+    .prepare("SELECT * FROM telegram_bot_grupos WHERE chat_id = ?")
+    .get(chatId) as unknown as GrupoBotTelegram | undefined;
+  if (!atual) return null;
+
+  db.prepare("UPDATE telegram_bot_grupos SET nicho = ? WHERE chat_id = ?").run(nicho, chatId);
+
+  // Atualiza retroativamente ofertas ja coletadas desse grupo/canal
+  if (nicho && atual.titulo) {
+    const nichosExtra = nicho.split(",").filter(Boolean);
+    const ofertasGrupo = db
+      .prepare("SELECT id, titulo, nichos FROM ofertas WHERE fonte_id IS NULL AND origem_label = ? LIMIT 1000")
+      .all(atual.titulo) as Array<{ id: string; titulo: string; nichos: string | null }>;
+    const upd = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
+    for (const o of ofertasGrupo) {
+      const conjunto = new Set(
+        (o.nichos || "").split(",").map((x) => x.trim()).filter(Boolean)
+      );
+      if (conjunto.size === 0) {
+        for (const auto of classificarNichos(o.titulo)) conjunto.add(auto);
+      }
+      for (const n of nichosExtra) conjunto.add(n);
+      upd.run(Array.from(conjunto).join(","), o.id);
+    }
+    try {
+      triarTodos();
+    } catch {
+      /* proximo ciclo */
+    }
+  }
+
   return (
     (db.prepare("SELECT * FROM telegram_bot_grupos WHERE chat_id = ?").get(chatId) as unknown as GrupoBotTelegram) ||
     null
@@ -382,8 +444,8 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
       INSERT INTO ofertas (
         id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct,
         cupom, url_original, url_afiliado, imagem_url, hash_dedup, status,
-        cliques, exemplo, origem_label, texto_original, criado_em, enviada_em
-      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, NULL)
+        cliques, exemplo, origem_label, texto_original, nichos, criado_em, enviada_em
+      ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, ?, NULL)
     `);
     const incGrupo = db.prepare(
       "UPDATE telegram_bot_grupos SET total_coletadas = total_coletadas + 1, ultimo_visto = ? WHERE chat_id = ?"
@@ -397,9 +459,9 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
     const espelhadosMap = new Map(
       (
         db
-          .prepare("SELECT chat_id, titulo FROM telegram_bot_grupos WHERE espelhando = 1")
-          .all() as Array<{ chat_id: string; titulo: string }>
-      ).map((r) => [r.chat_id, r.titulo])
+          .prepare("SELECT chat_id, titulo, COALESCE(nicho, '') AS nicho FROM telegram_bot_grupos WHERE espelhando = 1")
+          .all() as Array<{ chat_id: string; titulo: string; nicho: string }>
+      ).map((r) => [r.chat_id, { titulo: r.titulo, nicho: r.nicho }])
     );
 
     let maxUpdateId = offsetAtual - 1;
@@ -420,7 +482,8 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
           res.grupos_descobertos++;
         }
         if (espelhadosMap.has(chatId)) {
-          espelhadosMap.set(chatId, titulo);
+          const prev = espelhadosMap.get(chatId)!;
+          espelhadosMap.set(chatId, { ...prev, titulo });
         }
       }
 
@@ -453,6 +516,13 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
           typeof msg.date === "number" && msg.date > 0
             ? new Date(msg.date * 1000).toISOString()
             : new Date().toISOString();
+        const infoGrupo = espelhadosMap.get(chatId);
+        const nichosOferta = new Set(classificarNichos(oferta.titulo));
+        if (infoGrupo?.nicho) {
+          for (const n of infoGrupo.nicho.split(",").map((x) => x.trim()).filter(Boolean)) {
+            if (NICHOS_POR_ID.has(n)) nichosOferta.add(n);
+          }
+        }
         insertOferta.run(
           gerarId("ofr"),
           marca.id,
@@ -466,8 +536,9 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
           oferta.url_afiliado,
           oferta.imagem_url,
           oferta.hash_dedup,
-          espelhadosMap.get(chatId) || "Telegram",
+          infoGrupo?.titulo || "Telegram",
           texto.slice(0, 2000),
+          Array.from(nichosOferta).join(","),
           criadoEm
         );
         if (oferta.cupom) registrarCupomAutomatico(oferta.cupom, oferta.loja, oferta.titulo);

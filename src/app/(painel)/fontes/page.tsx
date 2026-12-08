@@ -123,11 +123,20 @@ interface GrupoWa {
   souAdmin?: boolean;
 }
 
+interface CanalWa {
+  jid: string;
+  nome: string;
+  seguidores: number;
+  invite: string;
+  espelhando: boolean;
+}
+
 interface CanalTelegramPublico {
   id: string;
   nome: string;
   canal: string;
   url: string;
+  nicho?: string;
   ativa: boolean;
   total_coletadas: number;
   ultima_coleta: string | null;
@@ -146,6 +155,7 @@ interface GrupoBotTelegram {
   titulo: string;
   tipo: "group" | "supergroup" | "channel";
   username: string;
+  nicho?: string;
   espelhando: number;
   total_coletadas: number;
   ultimo_visto: string;
@@ -193,6 +203,12 @@ export default function FontesPage() {
   const [waEstado, setWaEstado] = useState<string>("desconectado");
   const [waNumero, setWaNumero] = useState<string | null>(null);
   const [grupos, setGrupos] = useState<GrupoWa[]>([]);
+  const [canaisWa, setCanaisWa] = useState<CanalWa[]>([]);
+  const [abaWa, setAbaWa] = useState<"grupos" | "canais">("grupos");
+  const [waCanalInput, setWaCanalInput] = useState("");
+  const [waCanalNomeInput, setWaCanalNomeInput] = useState("");
+  const [waCanalErro, setWaCanalErro] = useState<string | null>(null);
+  const [salvandoCanalWa, setSalvandoCanalWa] = useState(false);
   const [espelhados, setEspelhados] = useState<string[]>([]);
   const [buscaGrupo, setBuscaGrupo] = useState("");
   const [salvandoEspelho, setSalvandoEspelho] = useState(false);
@@ -219,9 +235,11 @@ export default function FontesPage() {
   const [tgConexoesDisponiveis, setTgConexoesDisponiveis] = useState<ConexaoTelegramDisponivel[]>([]);
   const [tgCanalInput, setTgCanalInput] = useState("");
   const [tgCanalNomeInput, setTgCanalNomeInput] = useState("");
+  const [tgCanalNichoInput, setTgCanalNichoInput] = useState("");
   const [tgBotTokenInput, setTgBotTokenInput] = useState("");
   const [tgEditandoBot, setTgEditandoBot] = useState(false);
   const [tgChatIdInput, setTgChatIdInput] = useState("");
+  const [tgBotNichoInput, setTgBotNichoInput] = useState("");
   const [tgBuscaBot, setTgBuscaBot] = useState("");
   const [tgCarregando, setTgCarregando] = useState(false);
   const [tgErro, setTgErro] = useState<string | null>(null);
@@ -340,11 +358,13 @@ export default function FontesPage() {
         estado?: string;
         numero?: string | null;
         grupos?: GrupoWa[];
+        canais?: CanalWa[];
         grupos_espelhados?: string[];
       };
       setWaEstado(dw.estado || "desconectado");
       setWaNumero(dw.numero || null);
       setGrupos(dw.grupos || []);
+      setCanaisWa(dw.canais || []);
       setEspelhados(dw.grupos_espelhados || []);
     }
 
@@ -624,6 +644,7 @@ export default function FontesPage() {
           acao: "adicionar_publico",
           canal: tgCanalInput.trim(),
           nome: tgCanalNomeInput.trim() || undefined,
+          nicho: tgCanalNichoInput || undefined,
         }),
       });
       const d = (await res.json().catch(() => ({}))) as {
@@ -639,6 +660,7 @@ export default function FontesPage() {
       if (d.canais_publicos) setTgCanaisPublicos(d.canais_publicos);
       setTgCanalInput("");
       setTgCanalNomeInput("");
+      setTgCanalNichoInput("");
       setAviso(
         `Canal público do Telegram espelhado${d.novas ? ` (${d.novas} oferta(s) recente(s) importada(s))` : ""}!`
       );
@@ -662,6 +684,107 @@ export default function FontesPage() {
       setAviso(ativa ? "Espelhamento do canal do Telegram ativado!" : "Espelhamento do canal pausado.");
     } finally {
       setTgCarregando(false);
+    }
+  }
+
+  async function atualizarNichoCanalPublico(id: string, nicho: string) {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "atualizar_nicho_publico", id, nicho }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { canais_publicos?: CanalTelegramPublico[] };
+      if (d.canais_publicos) setTgCanaisPublicos(d.canais_publicos);
+      const nomeNicho = NICHOS.find((n) => n.id === nicho)?.nome;
+      setAviso(
+        nomeNicho
+          ? `Categoria "${nomeNicho}" aplicada ao canal (e às ofertas já coletadas).`
+          : "Categoria do canal voltou para detecção automática."
+      );
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function atualizarNichoGrupoBot(chatId: string, nicho: string) {
+    setTgCarregando(true);
+    setTgErro(null);
+    try {
+      const res = await fetch("/api/telegram/espelho", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "atualizar_nicho_grupo_bot", chat_id: chatId, nicho }),
+      });
+      const d = (await res.json().catch(() => ({}))) as { grupos_bot?: GrupoBotTelegram[] };
+      if (d.grupos_bot) setTgGruposBot(d.grupos_bot);
+      const nomeNicho = NICHOS.find((n) => n.id === nicho)?.nome;
+      setAviso(
+        nomeNicho
+          ? `Categoria "${nomeNicho}" aplicada ao grupo/canal do Telegram.`
+          : "Categoria do grupo/canal voltou para detecção automática."
+      );
+    } finally {
+      setTgCarregando(false);
+    }
+  }
+
+  async function adicionarCanalWa(e: React.FormEvent) {
+    e.preventDefault();
+    if (!waCanalInput.trim()) return;
+    setSalvandoCanalWa(true);
+    setWaCanalErro(null);
+    try {
+      const res = await fetch("/api/whatsapp/baileys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          acao: "adicionar_canal",
+          canal: waCanalInput.trim(),
+          nome: waCanalNomeInput.trim() || undefined,
+          espelhar: true,
+        }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        erro?: string;
+        canais?: CanalWa[];
+        grupos_espelhados?: string[];
+      };
+      if (!res.ok || !d.ok) {
+        setWaCanalErro(d.erro || "Não foi possível adicionar o canal do WhatsApp.");
+        return;
+      }
+      if (d.canais) setCanaisWa(d.canais);
+      if (d.grupos_espelhados) setEspelhados(d.grupos_espelhados);
+      setWaCanalInput("");
+      setWaCanalNomeInput("");
+      setAviso("Canal do WhatsApp adicionado e espelhando em tempo real!");
+    } finally {
+      setSalvandoCanalWa(false);
+    }
+  }
+
+  async function removerCanalWa(jid: string) {
+    setSalvandoCanalWa(true);
+    setWaCanalErro(null);
+    try {
+      const res = await fetch("/api/whatsapp/baileys", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ acao: "remover_canal", jid }),
+      });
+      const d = (await res.json().catch(() => ({}))) as {
+        canais?: CanalWa[];
+        grupos_espelhados?: string[];
+      };
+      if (d.canais) setCanaisWa(d.canais);
+      if (d.grupos_espelhados) setEspelhados(d.grupos_espelhados);
+      setAviso("Canal do WhatsApp removido do espelhamento.");
+    } finally {
+      setSalvandoCanalWa(false);
     }
   }
 
@@ -757,7 +880,11 @@ export default function FontesPage() {
       const res = await fetch("/api/telegram/espelho", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ acao: "adicionar_grupo_bot", chat_id: tgChatIdInput.trim() }),
+        body: JSON.stringify({
+          acao: "adicionar_grupo_bot",
+          chat_id: tgChatIdInput.trim(),
+          nicho: tgBotNichoInput || undefined,
+        }),
       });
       const d = (await res.json().catch(() => ({}))) as {
         ok?: boolean;
@@ -993,7 +1120,7 @@ export default function FontesPage() {
             <div>
               <div className="flex items-center gap-2">
                 <h3 className="font-display text-base font-bold text-tinta">
-                  Espelhamento de Grupos do WhatsApp
+                  Espelhamento de Grupos e Canais do WhatsApp
                 </h3>
                 <span className={`selo ${waEstado === "conectado" ? "selo-ok" : "selo-alerta"}`}>
                   {waEstado === "conectado" ? `Conectado (${waNumero || "ativo"})` : "Desconectado"}
@@ -1001,8 +1128,8 @@ export default function FontesPage() {
               </div>
               <p className="mt-0.5 text-xs text-tinta-3">
                 {espelhados.length > 0
-                  ? `${espelhados.length} grupo(s) sendo monitorados em tempo real de ${grupos.length} disponíveis.`
-                  : "Clique ao lado para escolher quais grupos copiar — os grupos ficam recolhidos pra manter a tela leve."}
+                  ? `${espelhados.length} grupo(s)/canal(is) sendo monitorados em tempo real (${grupos.length} grupos · ${canaisWa.length} canais).`
+                  : "Clique ao lado para escolher grupos ou adicionar canais do WhatsApp para copiar ofertas em tempo real."}
               </p>
             </div>
           </div>
@@ -1640,6 +1767,23 @@ export default function FontesPage() {
                     className="campo text-xs"
                   />
                 </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                    Categoria / Nicho <span className="font-normal text-tinta-3">(para filtrar ofertas)</span>
+                  </label>
+                  <select
+                    value={tgCanalNichoInput}
+                    onChange={(e) => setTgCanalNichoInput(e.target.value)}
+                    className="campo text-xs"
+                  >
+                    <option value="">Automático (pelo título da oferta)</option>
+                    {NICHOS.map((n) => (
+                      <option key={n.id} value={n.id}>
+                        {n.nome}
+                      </option>
+                    ))}
+                  </select>
+                </div>
                 <button
                   type="submit"
                   disabled={tgCarregando}
@@ -1663,38 +1807,56 @@ export default function FontesPage() {
                   tgCanaisPublicos.map((c) => (
                     <div
                       key={c.id}
-                      className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
+                      className={`space-y-2 rounded-[10px] border p-3 transition ${
                         c.ativa ? "border-[#229ED9]/40 bg-[#229ED9]/[0.06]" : "border-linha bg-fundo/50"
                       }`}
                     >
-                      <div className="min-w-0">
-                        <p className="truncate text-xs font-semibold text-tinta">{c.nome}</p>
-                        <p className="truncate text-[11px] text-tinta-3">
-                          @{c.canal} · {c.total_coletadas} coletada(s)
-                        </p>
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-tinta">{c.nome}</p>
+                          <p className="truncate text-[11px] text-tinta-3">
+                            @{c.canal} · {c.total_coletadas} coletada(s)
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={tgCarregando}
+                            onClick={() => alternarCanalTelegramPublico(c.id, !c.ativa)}
+                            className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                              c.ativa
+                                ? "bg-ok text-white"
+                                : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
+                            }`}
+                          >
+                            {c.ativa ? "Espelhando ✓" : "Espelhar"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={tgCarregando}
+                            onClick={() => removerCanalTelegramPublico(c.id)}
+                            className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro"
+                            title="Remover canal"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
                       </div>
-                      <div className="flex shrink-0 items-center gap-1.5">
-                        <button
-                          type="button"
+                      <div className="flex items-center gap-2 border-t border-linha/60 pt-2">
+                        <span className="shrink-0 text-[11px] font-medium text-tinta-3">Categoria:</span>
+                        <select
+                          value={c.nicho || ""}
                           disabled={tgCarregando}
-                          onClick={() => alternarCanalTelegramPublico(c.id, !c.ativa)}
-                          className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
-                            c.ativa
-                              ? "bg-ok text-white"
-                              : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
-                          }`}
+                          onChange={(e) => atualizarNichoCanalPublico(c.id, e.target.value)}
+                          className="campo !h-8 !min-h-0 flex-1 !py-0.5 text-[11.5px]"
                         >
-                          {c.ativa ? "Espelhando ✓" : "Espelhar"}
-                        </button>
-                        <button
-                          type="button"
-                          disabled={tgCarregando}
-                          onClick={() => removerCanalTelegramPublico(c.id)}
-                          className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro"
-                          title="Remover canal"
-                        >
-                          <Trash2 className="h-3.5 w-3.5" />
-                        </button>
+                          <option value="">Automático (pelo título)</option>
+                          {NICHOS.map((n) => (
+                            <option key={n.id} value={n.id}>
+                              {n.nome}
+                            </option>
+                          ))}
+                        </select>
                       </div>
                     </div>
                   ))
@@ -1857,38 +2019,56 @@ export default function FontesPage() {
                         return (
                           <div
                             key={g.chat_id}
-                            className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
+                            className={`space-y-2 rounded-[10px] border p-3 transition ${
                               ativo ? "border-ok/40 bg-ok-suave/50" : "border-linha bg-fundo/50"
                             }`}
                           >
-                            <div className="min-w-0">
-                              <p className="truncate text-xs font-semibold text-tinta">{g.titulo}</p>
-                              <p className="truncate text-[11px] text-tinta-3">
-                                {labelTipo} · {g.username ? `@${g.username}` : g.chat_id} · {g.total_coletadas} coletada(s)
-                              </p>
+                            <div className="flex items-center justify-between gap-2">
+                              <div className="min-w-0">
+                                <p className="truncate text-xs font-semibold text-tinta">{g.titulo}</p>
+                                <p className="truncate text-[11px] text-tinta-3">
+                                  {labelTipo} · {g.username ? `@${g.username}` : g.chat_id} · {g.total_coletadas} coletada(s)
+                                </p>
+                              </div>
+                              <div className="flex shrink-0 items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  disabled={tgCarregando}
+                                  onClick={() => alternarGrupoBot(g.chat_id, !ativo)}
+                                  className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                                    ativo
+                                      ? "bg-ok text-white"
+                                      : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
+                                  }`}
+                                >
+                                  {ativo ? "Espelhando ✓" : "Espelhar"}
+                                </button>
+                                <button
+                                  type="button"
+                                  disabled={tgCarregando}
+                                  onClick={() => removerGrupoBot(g.chat_id)}
+                                  className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro"
+                                  title="Remover grupo"
+                                >
+                                  <Trash2 className="h-3.5 w-3.5" />
+                                </button>
+                              </div>
                             </div>
-                            <div className="flex shrink-0 items-center gap-1.5">
-                              <button
-                                type="button"
+                            <div className="flex items-center gap-2 border-t border-linha/60 pt-2">
+                              <span className="shrink-0 text-[11px] font-medium text-tinta-3">Categoria:</span>
+                              <select
+                                value={g.nicho || ""}
                                 disabled={tgCarregando}
-                                onClick={() => alternarGrupoBot(g.chat_id, !ativo)}
-                                className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
-                                  ativo
-                                    ? "bg-ok text-white"
-                                    : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
-                                }`}
+                                onChange={(e) => atualizarNichoGrupoBot(g.chat_id, e.target.value)}
+                                className="campo !h-8 !min-h-0 flex-1 !py-0.5 text-[11.5px]"
                               >
-                                {ativo ? "Espelhando ✓" : "Espelhar"}
-                              </button>
-                              <button
-                                type="button"
-                                disabled={tgCarregando}
-                                onClick={() => removerGrupoBot(g.chat_id)}
-                                className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro"
-                                title="Remover grupo"
-                              >
-                                <Trash2 className="h-3.5 w-3.5" />
-                              </button>
+                                <option value="">Automático (pelo título)</option>
+                                {NICHOS.map((n) => (
+                                  <option key={n.id} value={n.id}>
+                                    {n.nome}
+                                  </option>
+                                ))}
+                              </select>
                             </div>
                           </div>
                         );
@@ -1916,6 +2096,18 @@ export default function FontesPage() {
                         Adicionar
                       </button>
                     </div>
+                    <select
+                      value={tgBotNichoInput}
+                      onChange={(e) => setTgBotNichoInput(e.target.value)}
+                      className="campo !h-9 !min-h-0 text-xs"
+                    >
+                      <option value="">Categoria: Automático (pelo título)</option>
+                      {NICHOS.map((n) => (
+                        <option key={n.id} value={n.id}>
+                          Categoria: {n.nome}
+                        </option>
+                      ))}
+                    </select>
                   </form>
                 </>
               )}
@@ -1924,56 +2116,188 @@ export default function FontesPage() {
         </div>
       </Gaveta>
 
-      {/* GAVETA: SELECIONAR GRUPOS DO WHATSAPP (BUSCA + CONTADOR) */}
+      {/* GAVETA: SELECIONAR GRUPOS E CANAIS DO WHATSAPP (BUSCA + CONTADOR) */}
       <Gaveta
         aberta={gavetaGrupos}
         onFechar={() => setGavetaGrupos(false)}
-        titulo="Selecionar grupos para espelhar"
-        subtitulo={`WhatsApp conectado (${waNumero || "ativo"}) · Marque os grupos fonte para copiar ofertas e cupons em tempo real.`}
+        titulo="Espelhar grupos e canais do WhatsApp"
+        subtitulo={`WhatsApp conectado (${waNumero || "ativo"}) · Marque grupos ou adicione canais do WhatsApp para copiar ofertas e cupons em tempo real.`}
       >
         <div className="space-y-3">
-          <div className="relative">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tinta-3" />
-            <input
-              value={buscaGrupo}
-              onChange={(e) => setBuscaGrupo(e.target.value)}
-              placeholder={`Buscar entre ${grupos.length} grupos...`}
-              className="campo !pl-9 text-xs"
-            />
+          <div className="flex gap-2 border-b border-linha pb-3">
+            <button
+              type="button"
+              onClick={() => {
+                setAbaWa("grupos");
+                setWaCanalErro(null);
+              }}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                abaWa === "grupos"
+                  ? "bg-acao text-acao-texto"
+                  : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
+              }`}
+            >
+              Grupos ({grupos.length})
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setAbaWa("canais");
+                setWaCanalErro(null);
+              }}
+              className={`rounded-full px-3.5 py-1.5 text-xs font-semibold transition ${
+                abaWa === "canais"
+                  ? "bg-acao text-acao-texto"
+                  : "border border-linha bg-superficie text-tinta-2 hover:text-tinta"
+              }`}
+            >
+              Canais ({canaisWa.length})
+            </button>
           </div>
 
-          <div className="space-y-1.5 pb-4">
-            {gruposFiltrados.map((g) => {
-              const ativo = espelhados.includes(g.jid);
-              return (
-                <div
-                  key={g.jid}
-                  className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
-                    ativo ? "border-ok/40 bg-ok-suave/50" : "border-linha bg-fundo/50"
-                  }`}
-                >
-                  <div className="min-w-0">
-                    <p className="truncate text-xs font-semibold text-tinta">{g.nome}</p>
-                    <p className="text-[11px] text-tinta-3">
-                      {g.participantes} membros {g.souAdmin ? "· Você é Admin" : ""}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    disabled={salvandoEspelho}
-                    onClick={() => alternarGrupoEspelho(g.jid)}
-                    className={`shrink-0 rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
-                      ativo
-                        ? "bg-ok text-white"
-                        : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
-                    }`}
-                  >
-                    {ativo ? "Espelhando ✓" : "Espelhar"}
-                  </button>
+          {abaWa === "grupos" ? (
+            <>
+              <div className="relative">
+                <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-tinta-3" />
+                <input
+                  value={buscaGrupo}
+                  onChange={(e) => setBuscaGrupo(e.target.value)}
+                  placeholder={`Buscar entre ${grupos.length} grupos...`}
+                  className="campo !pl-9 text-xs"
+                />
+              </div>
+
+              <div className="space-y-1.5 pb-4">
+                {gruposFiltrados.map((g) => {
+                  const ativo = espelhados.includes(g.jid);
+                  return (
+                    <div
+                      key={g.jid}
+                      className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
+                        ativo ? "border-ok/40 bg-ok-suave/50" : "border-linha bg-fundo/50"
+                      }`}
+                    >
+                      <div className="min-w-0">
+                        <p className="truncate text-xs font-semibold text-tinta">{g.nome}</p>
+                        <p className="text-[11px] text-tinta-3">
+                          {g.participantes} membros {g.souAdmin ? "· Você é Admin" : ""}
+                        </p>
+                      </div>
+                      <button
+                        type="button"
+                        disabled={salvandoEspelho}
+                        onClick={() => alternarGrupoEspelho(g.jid)}
+                        className={`shrink-0 rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                          ativo
+                            ? "bg-ok text-white"
+                            : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
+                        }`}
+                      >
+                        {ativo ? "Espelhando ✓" : "Espelhar"}
+                      </button>
+                    </div>
+                  );
+                })}
+              </div>
+            </>
+          ) : (
+            <div className="space-y-4 pb-4">
+              {waCanalErro && (
+                <div className="flex items-start gap-2 rounded-[10px] border border-erro/30 bg-erro/10 px-3.5 py-2.5 text-xs font-medium text-erro">
+                  <AlertTriangle className="mt-0.5 h-4 w-4 shrink-0" />
+                  <span>{waCanalErro}</span>
                 </div>
-              );
-            })}
-          </div>
+              )}
+
+              <form onSubmit={adicionarCanalWa} className="space-y-3 rounded-[12px] border border-linha bg-fundo/60 p-3.5">
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                    Link do Canal do WhatsApp ou JID (@newsletter)
+                  </label>
+                  <input
+                    required
+                    value={waCanalInput}
+                    onChange={(e) => setWaCanalInput(e.target.value)}
+                    placeholder="Ex: https://whatsapp.com/channel/0029Va..."
+                    className="campo font-mono text-xs"
+                  />
+                </div>
+                <div>
+                  <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                    Nome no painel <span className="font-normal text-tinta-3">(opcional — detectado automaticamente)</span>
+                  </label>
+                  <input
+                    value={waCanalNomeInput}
+                    onChange={(e) => setWaCanalNomeInput(e.target.value)}
+                    placeholder="Ex: Canal Ofertas Tech"
+                    className="campo text-xs"
+                  />
+                </div>
+                <button
+                  type="submit"
+                  disabled={salvandoCanalWa}
+                  className="inline-flex h-10 w-full items-center justify-center gap-2 rounded-[10px] bg-acao text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+                >
+                  <Plus className="h-4 w-4" />
+                  <span>{salvandoCanalWa ? "Conectando canal..." : "Seguir e espelhar canal"}</span>
+                </button>
+                <p className="text-[11px] leading-relaxed text-tinta-3">
+                  Cole o link de convite do canal (<code>whatsapp.com/channel/...</code>). O WhatsApp segue o canal e
+                  passa a espelhar as postagens em tempo real automaticamente.
+                </p>
+              </form>
+
+              <div className="space-y-1.5">
+                {canaisWa.length === 0 ? (
+                  <p className="rounded-[10px] border border-dashed border-linha p-4 text-center text-xs text-tinta-3">
+                    Nenhum canal do WhatsApp adicionado ainda. Cole o link de um canal acima para começar.
+                  </p>
+                ) : (
+                  canaisWa.map((c) => {
+                    const ativo = espelhados.includes(c.jid);
+                    return (
+                      <div
+                        key={c.jid}
+                        className={`flex items-center justify-between gap-2 rounded-[10px] border p-3 transition ${
+                          ativo ? "border-ok/40 bg-ok-suave/50" : "border-linha bg-fundo/50"
+                        }`}
+                      >
+                        <div className="min-w-0">
+                          <p className="truncate text-xs font-semibold text-tinta">{c.nome}</p>
+                          <p className="truncate text-[11px] text-tinta-3">
+                            Canal WhatsApp{c.seguidores > 0 ? ` · ${c.seguidores.toLocaleString("pt-BR")} seguidores` : ""}
+                          </p>
+                        </div>
+                        <div className="flex shrink-0 items-center gap-1.5">
+                          <button
+                            type="button"
+                            disabled={salvandoEspelho || salvandoCanalWa}
+                            onClick={() => alternarGrupoEspelho(c.jid)}
+                            className={`rounded-[8px] px-3 py-1.5 text-xs font-semibold transition ${
+                              ativo
+                                ? "bg-ok text-white"
+                                : "border border-linha-forte bg-superficie text-tinta hover:border-fogo hover:text-fogo"
+                            }`}
+                          >
+                            {ativo ? "Espelhando ✓" : "Espelhar"}
+                          </button>
+                          <button
+                            type="button"
+                            disabled={salvandoCanalWa}
+                            onClick={() => removerCanalWa(c.jid)}
+                            className="grid h-8 w-8 place-items-center rounded-[8px] border border-linha text-tinta-3 hover:border-erro/40 hover:text-erro"
+                            title="Remover canal"
+                          >
+                            <Trash2 className="h-3.5 w-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            </div>
+          )}
         </div>
       </Gaveta>
 
