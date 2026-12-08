@@ -32,6 +32,7 @@ import {
   Share2,
   UserCog,
   CalendarClock,
+  Image as ImageIcon,
   X,
 } from "lucide-react";
 
@@ -444,6 +445,13 @@ export function Sidebar({
           href: "/marcas",
           label: "Contas de Afiliado",
           icon: Layers,
+          corBg: "var(--sec-ajustes-bg)",
+          corFg: "var(--sec-ajustes-fg)",
+        },
+        {
+          href: "/banner",
+          label: "Banner de Postagem",
+          icon: ImageIcon,
           corBg: "var(--sec-ajustes-bg)",
           corFg: "var(--sec-ajustes-fg)",
         },

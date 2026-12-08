@@ -14,6 +14,7 @@ import { aliexpressApiAtiva, amazonCookieAtivo, awinApiAtiva, mercadoLivreCookie
 import { credenciaisShopee } from "./shopee-api";
 import { cabecalhosWhatsapp } from "./segredo-interno";
 import { PREFIXO_BUFFER, publicarOfertaNoBuffer } from "./buffer";
+import { gerarBannerSeAtivo, type BannerPronto } from "./banner-postagem";
 
 export interface ResultadoDisparo {
   ok: boolean;
@@ -123,7 +124,8 @@ function segundosParaProximoEnvio(intervaloSeg: number): number {
 async function enviarParaConexao(
   conexao: Conexao,
   mensagem: string,
-  imagemUrl: string
+  imagemUrl: string,
+  banner?: BannerPronto | null
 ): Promise<{ ok: boolean; detalhe: string }> {
   try {
     if (conexao.tipo === "telegram") {
@@ -131,10 +133,28 @@ async function enviarParaConexao(
         return { ok: false, detalhe: "Token ou Chat ID do Telegram nao configurado." };
       }
       // Legenda de foto no Telegram vai ate 1024 caracteres: passou disso, manda so o texto.
-      const comFoto = Boolean(imagemUrl) && mensagem.length <= 1024;
+      const comBanner = Boolean(banner?.buffer) && mensagem.length <= 1024;
+      const comFotoUrl = !comBanner && Boolean(imagemUrl) && mensagem.length <= 1024;
       const enviarTelegram = async (markdown: boolean) => {
-        const endpoint = `https://api.telegram.org/bot${conexao.token}/${comFoto ? "sendPhoto" : "sendMessage"}`;
-        const body: Record<string, unknown> = comFoto
+        if (comBanner && banner) {
+          const form = new FormData();
+          form.append("chat_id", conexao.destino);
+          form.append("caption", mensagem);
+          if (markdown) form.append("parse_mode", "Markdown");
+          form.append(
+            "photo",
+            new Blob([new Uint8Array(banner.buffer)], { type: "image/jpeg" }),
+            "banner.jpg"
+          );
+          const res = await fetch(`https://api.telegram.org/bot${conexao.token}/sendPhoto`, {
+            method: "POST",
+            body: form,
+          });
+          const data = (await res.json().catch(() => ({}))) as { ok?: boolean; description?: string };
+          return { ok: Boolean(res.ok && data.ok), detalhe: data.description || `Telegram HTTP ${res.status}` };
+        }
+        const endpoint = `https://api.telegram.org/bot${conexao.token}/${comFotoUrl ? "sendPhoto" : "sendMessage"}`;
+        const body: Record<string, unknown> = comFotoUrl
           ? { chat_id: conexao.destino, photo: imagemUrl, caption: mensagem }
           : { chat_id: conexao.destino, text: mensagem, disable_web_page_preview: false };
         if (markdown) body.parse_mode = "Markdown";
@@ -157,14 +177,25 @@ async function enviarParaConexao(
         return { ok: false, detalhe: "Configure URL, instancia, apikey e grupo na Evolution API." };
       }
       const base = conexao.endpoint.replace(/\/+$/, "");
-      const url = imagemUrl ? `${base}/message/sendMedia/${encodeURIComponent(conexao.instancia)}` : `${base}/message/sendText/${encodeURIComponent(conexao.instancia)}`;
+      const media = banner ? banner.buffer.toString("base64") : imagemUrl;
+      const url = media ? `${base}/message/sendMedia/${encodeURIComponent(conexao.instancia)}` : `${base}/message/sendText/${encodeURIComponent(conexao.instancia)}`;
       const res = await fetchConexao(url, {
         method: "POST",
         headers: {
           "Content-Type": "application/json",
           apikey: conexao.token,
         },
-        body: JSON.stringify(imagemUrl ? { number: conexao.destino, mediatype: "image", media: imagemUrl, caption: mensagem } : { number: conexao.destino, text: mensagem }),
+        body: JSON.stringify(
+          media
+            ? {
+                number: conexao.destino,
+                mediatype: "image",
+                media,
+                ...(banner ? { mimetype: "image/jpeg", fileName: "banner.jpg" } : {}),
+                caption: mensagem,
+              }
+            : { number: conexao.destino, text: mensagem }
+        ),
       });
       if (!res.ok) {
         return { ok: false, detalhe: `Evolution API retornou HTTP ${res.status}.` };
@@ -204,7 +235,11 @@ async function enviarParaConexao(
           "Content-Type": "application/json",
           ...cabecalhosWhatsapp(conexao.token),
         },
-        body: JSON.stringify({ destino: conexao.destino, texto: mensagem, imagem_url: imagemUrl }),
+        body: JSON.stringify({
+          destino: conexao.destino,
+          texto: mensagem,
+          ...(banner ? { imagem_base64: banner.dataUrl } : { imagem_url: imagemUrl }),
+        }),
       });
       if (!res.ok) {
         return { ok: false, detalhe: `Servico Baileys retornou HTTP ${res.status}.` };
@@ -226,6 +261,7 @@ async function enviarParaConexao(
           destino: conexao.destino,
           mensagem,
           imagem_url: imagemUrl,
+          ...(banner ? { imagem_base64: banner.dataUrl } : {}),
         }),
       });
       if (!res.ok) {
@@ -336,9 +372,10 @@ export async function dispararOferta(
 
   let sucessos = 0;
   let ultimoDetalhe = "";
+  const banner = await gerarBannerSeAtivo(oferta);
 
   for (const cnx of conexoes) {
-    const r = await enviarParaConexao(cnx, mensagem, oferta.imagem_url);
+    const r = await enviarParaConexao(cnx, mensagem, oferta.imagem_url, banner);
     db.prepare(
       "INSERT INTO envios (id, oferta_id, conexao_id, canal, destino, status, detalhe, mensagem, criado_em) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)"
     ).run(
@@ -456,6 +493,13 @@ export async function dispararOfertaEmGrupos(
     : Math.max(0, getConfigOperacao().limite_diario - contarEnviosHoje());
   let usados = 0;
   const modoTeste = getConfigOperacao().modo_teste;
+  let bannerCache: BannerPronto | null | undefined = undefined;
+  const obterBanner = async () => {
+    if (bannerCache === undefined) {
+      bannerCache = await gerarBannerSeAtivo(oferta);
+    }
+    return bannerCache;
+  };
   for (const destino of destinos) {
     if (usados >= vagas) {
       resultados.push({ destino, ok: false, erro: "Limite diario de envios atingido." });
@@ -498,7 +542,8 @@ export async function dispararOfertaEmGrupos(
     // Outras redes (Buffer): a rede do canal fica salva no destino da esteira (campo instancia)
     if (viaBuffer) {
       const rede = (db.prepare("SELECT instancia FROM grupos_auto WHERE jid = ?").get(destino) as { instancia: string } | undefined)?.instancia || "";
-      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, mensagemCanal);
+      const banner = rede === "instagram" ? null : await obterBanner();
+      const r = await publicarOfertaNoBuffer(destino.slice(PREFIXO_BUFFER.length), rede, ofertaCanal, mensagemCanal, banner);
       if (r.ok) usados++;
       else enviosGrupoRecentes.delete(chave);
       resultados.push({ destino, ok: r.ok, erro: r.ok ? undefined : r.detalhe });
@@ -508,6 +553,7 @@ export async function dispararOfertaEmGrupos(
       continue;
     }
     try {
+      const banner = await obterBanner();
       const res = await fetch(`${WA_URL}/enviar`, {
         method: "POST",
         // O servico espera ate 25s uma reconexao e 60s o envio: passou disso, algo travou
@@ -517,7 +563,11 @@ export async function dispararOfertaEmGrupos(
           destino,
           texto: mensagemCanal,
           ...(opcoes.instancia ? { instancia: opcoes.instancia } : {}),
-          ...(oferta.imagem_url ? { imagem_url: oferta.imagem_url } : {}),
+          ...(banner
+            ? { imagem_base64: banner.dataUrl }
+            : oferta.imagem_url
+              ? { imagem_url: oferta.imagem_url }
+              : {}),
         }),
       });
       const d = (await res.json().catch(() => ({}))) as { ok?: boolean; erro?: string };

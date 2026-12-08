@@ -1,6 +1,7 @@
 import { NextResponse } from "next/server";
 import { autenticarApiV1 } from "@/lib/api-tokens";
 import { getConfigOperacao, getDb, type Conexao, type Marca } from "@/lib/db";
+import { lerConfigBanner } from "@/lib/banner-config";
 import { getDbV4 } from "@/lib/db-v4";
 import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
 
@@ -120,6 +121,7 @@ export async function GET(req: Request) {
       logo_data_url: cfg.logo_data_url,
       modo_teste: cfg.modo_teste,
     },
+    banner: lerConfigBanner(),
     marcas,
     telegram_canais,
     whatsapp_canais,
