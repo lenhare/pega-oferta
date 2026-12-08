@@ -8,10 +8,12 @@ import {
 } from "@/lib/telegram-publico";
 import { fetchSeguro } from "@/lib/rede-segura";
 import { coletarFonteRss } from "@/lib/coletor";
-import { triarTodos } from "@/lib/grupos";
+import { getDbGrupos, triarTodos } from "@/lib/grupos";
+import { classificarNichos, NICHOS_POR_ID } from "@/lib/nichos";
 import {
   adicionarGrupoBotPorChatId,
   alternarGrupoBotTelegram,
+  atualizarNichoGrupoBotTelegram,
   listarConexoesTelegramDisponiveis,
   listarGruposBotTelegram,
   obterStatusBotTelegram,
@@ -26,11 +28,21 @@ function ehUrlTelegram(url: string): boolean {
   return /^(https?:\/\/)?(www\.)?(t|telegram)\.me\//i.test((url || "").trim());
 }
 
+function normalizarNicho(valor?: string | null): string {
+  const s = (valor || "").trim();
+  if (!s) return "";
+  return s
+    .split(",")
+    .map((x) => x.trim())
+    .filter((x) => NICHOS_POR_ID.has(x))
+    .join(",");
+}
+
 function listarCanaisPublicos() {
-  const db = getDb();
+  const db = getDbGrupos();
   const fontes = db
     .prepare("SELECT * FROM fontes ORDER BY criado_em DESC")
-    .all() as unknown as Fonte[];
+    .all() as unknown as Array<Fonte & { nicho?: string }>;
   return fontes
     .filter((f) => ehUrlTelegram(f.url))
     .map((f) => {
@@ -41,6 +53,7 @@ function listarCanaisPublicos() {
         nome: f.nome,
         canal,
         url: f.url,
+        nicho: f.nicho || "",
         ativa: f.ativa === 1,
         total_coletadas: f.total_coletadas || 0,
         ultima_coleta: f.ultima_coleta,
@@ -63,6 +76,7 @@ export async function POST(req: Request) {
     acao?: string;
     canal?: string;
     nome?: string;
+    nicho?: string;
     id?: string;
     ativa?: boolean;
     token?: string;
@@ -115,9 +129,10 @@ export async function POST(req: Request) {
       );
     }
 
-    const db = getDb();
+    const db = getDbGrupos();
     const urlFinal = `https://t.me/${slug}`;
     const nomeFinal = (body.nome || "").trim() || nomeDetectado || `@${slug}`;
+    const nichoFinal = normalizarNicho(body.nicho);
     const chave = normalizarUrlFonte(urlFinal);
     const existente = (
       db.prepare("SELECT * FROM fontes WHERE url != ''").all() as unknown as Fonte[]
@@ -125,8 +140,9 @@ export async function POST(req: Request) {
 
     let fonte: Fonte;
     if (existente) {
-      db.prepare("UPDATE fontes SET ativa = 1, nome = ? WHERE id = ?").run(
+      db.prepare("UPDATE fontes SET ativa = 1, nome = ?, nicho = COALESCE(NULLIF(?, ''), nicho) WHERE id = ?").run(
         (body.nome || "").trim() || existente.nome || nomeFinal,
+        nichoFinal,
         existente.id
       );
       fonte = db.prepare("SELECT * FROM fontes WHERE id = ?").get(existente.id) as unknown as Fonte;
@@ -136,9 +152,9 @@ export async function POST(req: Request) {
         .get() as { id: string } | undefined;
       const id = gerarId("fnt");
       db.prepare(`
-        INSERT INTO fontes (id, nome, tipo, url, loja_padrao, marca_id, ativa, intervalo_min, ultima_coleta, total_coletadas, criado_em)
-        VALUES (?, ?, 'rss', ?, 'outra', ?, 1, 5, NULL, 0, ?)
-      `).run(id, nomeFinal, urlFinal, marcaPadrao?.id || "mrc_principal", new Date().toISOString());
+        INSERT INTO fontes (id, nome, tipo, url, loja_padrao, marca_id, ativa, intervalo_min, ultima_coleta, total_coletadas, criado_em, nicho)
+        VALUES (?, ?, 'rss', ?, 'outra', ?, 1, 5, NULL, 0, ?, ?)
+      `).run(id, nomeFinal, urlFinal, marcaPadrao?.id || "mrc_principal", new Date().toISOString(), nichoFinal);
       fonte = db.prepare("SELECT * FROM fontes WHERE id = ?").get(id) as unknown as Fonte;
     }
 
@@ -163,6 +179,32 @@ export async function POST(req: Request) {
     if (!body.id) return NextResponse.json({ erro: "ID obrigatório." }, { status: 400 });
     const db = getDb();
     db.prepare("UPDATE fontes SET ativa = ? WHERE id = ?").run(body.ativa ? 1 : 0, body.id);
+    return NextResponse.json({ ok: true, canais_publicos: listarCanaisPublicos() });
+  }
+
+  if (acao === "atualizar_nicho_publico") {
+    if (!body.id) return NextResponse.json({ erro: "ID obrigatório." }, { status: 400 });
+    const db = getDbGrupos();
+    const nichoFinal = normalizarNicho(body.nicho);
+    db.prepare("UPDATE fontes SET nicho = ? WHERE id = ?").run(nichoFinal, body.id);
+
+    // Atualiza retroativamente ofertas ja coletadas desse canal publico
+    const ofertasCanal = db
+      .prepare("SELECT id, titulo, nichos FROM ofertas WHERE fonte_id = ? LIMIT 1000")
+      .all(body.id) as Array<{ id: string; titulo: string; nichos: string | null }>;
+    const upd = db.prepare("UPDATE ofertas SET nichos = ? WHERE id = ?");
+    for (const o of ofertasCanal) {
+      const conjunto = new Set(classificarNichos(o.titulo));
+      if (nichoFinal) {
+        for (const n of nichoFinal.split(",").filter(Boolean)) conjunto.add(n);
+      }
+      upd.run(Array.from(conjunto).join(","), o.id);
+    }
+    try {
+      triarTodos();
+    } catch {
+      /* proximo ciclo */
+    }
     return NextResponse.json({ ok: true, canais_publicos: listarCanaisPublicos() });
   }
 
@@ -215,7 +257,7 @@ export async function POST(req: Request) {
     if (!body.chat_id?.trim()) {
       return NextResponse.json({ erro: "Informe o Chat ID ou @ do grupo." }, { status: 400 });
     }
-    const r = await adicionarGrupoBotPorChatId(body.chat_id);
+    const r = await adicionarGrupoBotPorChatId(body.chat_id, body.nicho);
     if (!r.ok) {
       return NextResponse.json({ ok: false, erro: r.erro }, { status: 400 });
     }
@@ -224,6 +266,12 @@ export async function POST(req: Request) {
       grupo: r.grupo,
       grupos_bot: listarGruposBotTelegram(),
     });
+  }
+
+  if (acao === "atualizar_nicho_grupo_bot") {
+    if (!body.chat_id) return NextResponse.json({ erro: "chat_id obrigatório." }, { status: 400 });
+    atualizarNichoGrupoBotTelegram(body.chat_id, body.nicho || "");
+    return NextResponse.json({ ok: true, grupos_bot: listarGruposBotTelegram() });
   }
 
   if (acao === "alternar_grupo_bot") {
