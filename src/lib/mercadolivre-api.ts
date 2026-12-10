@@ -77,9 +77,14 @@ export function extrairIdsMercadoLivre(urlStr: string): { itemId: string; produc
   }
 
   if (!itemId) {
-    const itemMatch = urlStr.match(/(?:produto\.mercadolivre\.com\.br|mercadolivre\.com\.br)[^?#]*\/(MLB)[-_]?(\d{8,})/i);
+    const itemMatch = urlStr.match(/(?:produto\.mercadolivre\.com\.br|mercadolivre\.com\.br)[^?#]*\/(MLB)-(\d{7,})/i);
     if (itemMatch?.[1] && itemMatch?.[2]) {
       itemId = `MLB${itemMatch[2]}`;
+    } else if (!productId) {
+      const bareItem = urlStr.match(/(?:produto\.mercadolivre\.com\.br|mercadolivre\.com\.br)[^?#]*\/(MLB)(\d{9,})/i);
+      if (bareItem?.[1] && bareItem?.[2]) {
+        itemId = `MLB${bareItem[2]}`;
+      }
     }
   }
 
