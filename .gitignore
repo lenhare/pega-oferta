@@ -16,6 +16,7 @@ tsconfig.tsbuildinfo
 
 servicos/whatsapp/.sessao/
 servicos/whatsapp/.espelho.json
+servicos/whatsapp/.moderacao.json
 
 servicos/whatsapp/.instancias.json
 servicos/whatsapp/.sessao-*/

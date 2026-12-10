@@ -33,6 +33,7 @@ import {
   UserCog,
   CalendarClock,
   Image as ImageIcon,
+  ShieldCheck,
   X,
 } from "lucide-react";
 
@@ -387,6 +388,13 @@ export function Sidebar({
           href: "/cascata",
           label: "Meus Grupos",
           icon: GitBranch,
+          corBg: "var(--sec-grupos-bg)",
+          corFg: "var(--sec-grupos-fg)",
+        },
+        {
+          href: "/gerencia-grupos",
+          label: "Gerência de Grupos",
+          icon: ShieldCheck,
           corBg: "var(--sec-grupos-bg)",
           corFg: "var(--sec-grupos-fg)",
         },

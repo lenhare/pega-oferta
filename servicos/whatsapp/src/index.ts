@@ -37,8 +37,10 @@ const HOST = process.env.WHATSAPP_HOST || "127.0.0.1";
 const PORT = Number(process.env.WHATSAPP_PORT) || 4320;
 const APP_URL = (process.env.APP_URL || "http://127.0.0.1:3000").replace(/\/+$/, "");
 const ESPELHO_FILE = path.resolve(process.cwd(), ".espelho.json");
+const MODERACAO_FILE = path.resolve(process.cwd(), ".moderacao.json");
 const CANAIS_FILE = path.resolve(process.cwd(), ".canais.json");
 const INSTANCIAS_FILE = path.resolve(process.cwd(), ".instancias.json");
+const INSTANCIA_MODERADOR = "moderador";
 const CACHE_GRUPOS_TTL_MS = 5 * 60_000;
 
 /**
@@ -146,6 +148,7 @@ const instancias = new Map<string, InstanciaWa>();
 const enviadosIds = new Set<string>();
 const processadosIds = new Set<string>();
 const nomesGrupos = new Map<string, string>();
+const adminsPorGrupo = new Map<string, Set<string>>();
 const historicoGrupos = new Map<string, MsgCache[]>();
 const LIMITE_IDS = 20_000;
 
@@ -380,6 +383,68 @@ async function salvarEspelho() {
   await fs.writeFile(ESPELHO_FILE, JSON.stringify([...gruposEspelhados], null, 2), "utf8");
 }
 
+function carregarModeracao(): Set<string> {
+  const set = new Set<string>();
+  try {
+    if (fsSync.existsSync(MODERACAO_FILE)) {
+      const parsed = JSON.parse(fsSync.readFileSync(MODERACAO_FILE, "utf8")) as string[];
+      if (Array.isArray(parsed)) {
+        for (const j of parsed) if (typeof j === "string" && j.trim()) set.add(j.trim());
+      }
+    }
+  } catch {
+    /* ignora arquivo corrompido */
+  }
+  return set;
+}
+
+const gruposModerados = carregarModeracao();
+
+async function salvarModeracao() {
+  await fs.writeFile(MODERACAO_FILE, JSON.stringify([...gruposModerados], null, 2), "utf8");
+}
+
+function ehAdminNoGrupo(jid: string, participant?: string | null): boolean {
+  const admins = adminsPorGrupo.get(jid);
+  if (!admins || !participant) return false;
+  const num = normalizarNumero(participant);
+  if (!num) return false;
+  for (const a of admins) {
+    if (a === num || mesmoNumero(a, num)) return true;
+  }
+  return false;
+}
+
+async function processarMensagemModeracao(
+  inst: InstanciaWa,
+  jid: string,
+  msgKey: { remoteJid: string; fromMe: boolean; id: string; participant?: string },
+  participant: string,
+  pushName: string,
+  texto: string
+) {
+  if (!msgKey.id || processadosIds.has(`mod:${msgKey.id}`)) return;
+  lembrarId(processadosIds, `mod:${msgKey.id}`);
+
+  const nomeGrupo = nomesGrupos.get(jid) || jid;
+  const ehAdmin = ehAdminNoGrupo(jid, participant);
+
+  await fetch(`${APP_URL}/api/moderacao/evento`, {
+    method: "POST",
+    headers: CABECALHOS_PAINEL,
+    body: JSON.stringify({
+      instancia: inst.id,
+      jid,
+      nome_grupo: nomeGrupo,
+      msg_key: msgKey,
+      participant,
+      push_name: pushName,
+      texto,
+      eh_admin: ehAdmin,
+    }),
+  }).catch(() => {});
+}
+
 function ehGrupoOuCanal(jid: string): boolean {
   return Boolean(isJidGroup(jid) || isJidNewsletter(jid));
 }
@@ -527,6 +592,19 @@ async function atualizarCacheGrupos(inst: InstanciaWa, forcar = false): Promise<
           if (g.id && g.subject) nomesGrupos.set(g.id, g.subject);
           const ownerNum = normalizarNumero(g.owner);
           const ownerPn = normalizarNumero((g as { ownerPn?: string }).ownerPn);
+          const adminsSet = new Set<string>();
+          if (ownerNum) adminsSet.add(ownerNum);
+          if (ownerPn) adminsSet.add(ownerPn);
+          for (const p of g.participants || []) {
+            if (p.admin === "admin" || p.admin === "superadmin") {
+              const pObj = p as { id?: string; jid?: string; lid?: string; phoneNumber?: string };
+              for (const raw of [pObj.id, pObj.jid, pObj.lid, pObj.phoneNumber]) {
+                const n = normalizarNumero(raw);
+                if (n) adminsSet.add(n);
+              }
+            }
+          }
+          adminsPorGrupo.set(g.id, adminsSet);
           const souAdmin =
             mesmoNumero(meuNum, ownerNum) ||
             mesmoNumero(meuNum, ownerPn) ||
@@ -804,6 +882,27 @@ async function conectarInstancia(id = "principal", nome?: string) {
 
         if (isJidNewsletter(jid)) registrarCanalPassivo(inst, jid).catch(() => {});
 
+        // Instancia dedicada de moderacao: encaminha mensagens de grupos moderados ao motor de moderacao
+        if (inst.id === INSTANCIA_MODERADOR) {
+          if (type === "notify" && !msg.key.fromMe && isJidGroup(jid) && gruposModerados.has(jid)) {
+            const participant = msg.key.participant || "";
+            processarMensagemModeracao(
+              inst,
+              jid,
+              {
+                remoteJid: jid,
+                fromMe: false,
+                id: msgId,
+                ...(participant ? { participant } : {}),
+              },
+              participant,
+              msg.pushName || "",
+              texto
+            ).catch(() => {});
+          }
+          continue;
+        }
+
         const item: MsgCache = {
           id: msgId,
           jid,
@@ -857,7 +956,9 @@ function resolverInstanciaParaEnvio(idDesejado?: string): InstanciaWa | undefine
   }
   const principal = instancias.get("principal");
   if (principal?.sock && principal.estado === "conectado") return principal;
-  return Array.from(instancias.values()).find((i) => i.sock && i.estado === "conectado");
+  return Array.from(instancias.values()).find(
+    (i) => i.id !== INSTANCIA_MODERADOR && i.sock && i.estado === "conectado"
+  );
 }
 
 async function lerJson(req: http.IncomingMessage): Promise<Record<string, unknown>> {
@@ -958,6 +1059,7 @@ const server = http.createServer(async (req, res) => {
         qr: principal.qrDataUrl,
         numero: primeiraConectada?.numero || principal.numero,
         grupos_espelhados: [...gruposEspelhados],
+        grupos_moderados: [...gruposModerados],
         canais: listarCanais(),
         instancias: Array.from(instancias.values()).map(resumirInstancia),
       });
@@ -1015,9 +1117,9 @@ const server = http.createServer(async (req, res) => {
         return responder(res, 200, { grupos });
       }
 
-      // Sem parametro ou "todas": junta grupos de todas as instancias conectadas (principal primeiro)
+      // Sem parametro ou "todas": junta grupos das instancias de promocoes (exclui o moderador isolado)
       const conectadas = Array.from(instancias.values()).filter(
-        (i) => i.sock && i.estado === "conectado"
+        (i) => i.id !== INSTANCIA_MODERADOR && i.sock && i.estado === "conectado"
       );
       if (conectadas.length === 0) {
         return responder(res, 200, { grupos: [] });
@@ -1170,6 +1272,63 @@ const server = http.createServer(async (req, res) => {
       });
     }
 
+    if (req.method === "POST" && rota === "/moderacao") {
+      const body = await lerJson(req);
+      const lista = Array.isArray(body.grupos) ? (body.grupos as string[]) : [];
+      gruposModerados.clear();
+      for (const jid of lista) if (typeof jid === "string" && jid.trim()) gruposModerados.add(jid.trim());
+      await salvarModeracao();
+      return responder(res, 200, {
+        ok: true,
+        grupos_moderados: [...gruposModerados],
+      });
+    }
+
+    if (req.method === "POST" && rota === "/deletar") {
+      const body = await lerJson(req);
+      const instParam = String(body.instancia || INSTANCIA_MODERADOR).trim();
+      const jid = String(body.jid || "").trim();
+      const msgKey = body.msg_key as { remoteJid?: string; fromMe?: boolean; id?: string; participant?: string } | undefined;
+      const inst = resolverInstanciaParaEnvio(instParam);
+      if (!inst?.sock || !jid || !msgKey?.id) {
+        return responder(res, 400, { erro: "Instancia desconectada ou chave da mensagem invalida." });
+      }
+      try {
+        await enviarComPrazo(inst, jid, {
+          delete: {
+            remoteJid: msgKey.remoteJid || jid,
+            fromMe: Boolean(msgKey.fromMe),
+            id: msgKey.id,
+            ...(msgKey.participant ? { participant: msgKey.participant } : {}),
+          },
+        });
+        return responder(res, 200, { ok: true });
+      } catch (e) {
+        return responder(res, 500, { erro: e instanceof Error ? e.message : "Erro ao apagar mensagem." });
+      }
+    }
+
+    if (req.method === "POST" && rota === "/remover-participante") {
+      const body = await lerJson(req);
+      const instParam = String(body.instancia || INSTANCIA_MODERADOR).trim();
+      const jid = String(body.jid || "").trim();
+      const participant = String(body.participant || "").trim();
+      const inst = resolverInstanciaParaEnvio(instParam);
+      if (!inst?.sock || !jid || !participant) {
+        return responder(res, 400, { erro: "Instancia desconectada, grupo ou participante invalido." });
+      }
+      try {
+        await comPrazo(
+          inst.sock.groupParticipantsUpdate(jid, [participant], "remove"),
+          30_000,
+          "O WhatsApp nao respondeu ao remover participante em 30s."
+        );
+        return responder(res, 200, { ok: true });
+      } catch (e) {
+        return responder(res, 500, { erro: e instanceof Error ? e.message : "Erro ao remover participante." });
+      }
+    }
+
     if (req.method === "POST" && rota === "/enviar") {
       const body = await lerJson(req);
       const instParam = String(body.instancia || "").trim() || undefined;
@@ -1194,6 +1353,10 @@ const server = http.createServer(async (req, res) => {
       const texto = String(body.texto || "").trim();
       const imagemUrl = String(body.imagem_url || "").trim();
       const imagemBase64 = String(body.imagem_base64 || "").trim();
+      const mentions = Array.isArray(body.mentions)
+        ? (body.mentions as unknown[]).filter((m): m is string => typeof m === "string" && m.includes("@"))
+        : [];
+      const extraMentions = mentions.length > 0 ? { mentions } : {};
       if (!destinoRaw || !texto) {
         return responder(res, 400, { erro: "Informe destino e texto." });
       }
@@ -1206,21 +1369,21 @@ const server = http.createServer(async (req, res) => {
         try {
           const limpo = imagemBase64.replace(/^data:image\/\w+;base64,/, "");
           const buf = Buffer.from(limpo, "base64");
-          sent = await enviarComPrazo(inst, jid, { image: buf, caption: texto });
+          sent = await enviarComPrazo(inst, jid, { image: buf, caption: texto, ...extraMentions });
         } catch {
-          sent = await enviarComPrazo(inst, jid, { text: texto });
+          sent = await enviarComPrazo(inst, jid, { text: texto, ...extraMentions });
         }
       } else if (imagemUrl && /^https?:\/\//i.test(imagemUrl)) {
         try {
           const foto = await baixarImagemSegura(imagemUrl);
           sent = foto
-            ? await enviarComPrazo(inst, jid, { image: foto, caption: texto })
-            : await enviarComPrazo(inst, jid, { text: texto });
+            ? await enviarComPrazo(inst, jid, { image: foto, caption: texto, ...extraMentions })
+            : await enviarComPrazo(inst, jid, { text: texto, ...extraMentions });
         } catch {
-          sent = await enviarComPrazo(inst, jid, { text: texto });
+          sent = await enviarComPrazo(inst, jid, { text: texto, ...extraMentions });
         }
       } else {
-        sent = await enviarComPrazo(inst, jid, { text: texto });
+        sent = await enviarComPrazo(inst, jid, { text: texto, ...extraMentions });
       }
       if (sent?.key?.id) lembrarId(enviadosIds, sent.key.id);
       return responder(res, 200, { ok: true, id: sent?.key?.id || null, instancia: inst.id });
