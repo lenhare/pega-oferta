@@ -209,6 +209,34 @@ export async function fetchMLCsrfToken(
   }
 }
 
+/**
+ * O campo `tag` do endpoint createLink do ML aceita apenas o `matt_word` (ex: "descontoverso").
+ * Se o usuario colou `usuario:ID` ou uma URL com `matt_word=...&matt_tool=...`, extrai somente o `matt_word`.
+ */
+function extrairTagLinkBuilderML(valor?: string | null): string {
+  const bruto = (valor || "").trim();
+  if (!bruto) return "";
+  let word = "";
+  if (/matt_(word|tool)=/i.test(bruto)) {
+    try {
+      const u = new URL(bruto.startsWith("http") ? bruto : `https://x.com/?${bruto.replace(/^.*\?/, "")}`);
+      word = (u.searchParams.get("matt_word") || "").trim();
+    } catch {
+      word = "";
+    }
+  } else if (bruto.includes(":")) {
+    const partes = bruto
+      .split(":")
+      .map((x) => x.trim())
+      .filter(Boolean);
+    if (partes[0]?.toLowerCase() === "matt") partes.shift();
+    word = partes[0] || "";
+  } else if (!/^\d+$/.test(bruto)) {
+    word = bruto;
+  }
+  return /^[A-Za-z0-9._-]{2,60}$/.test(word) ? word : "";
+}
+
 export async function encurtarMercadoLivre(
   url: string,
   tagFallback = "",
@@ -219,7 +247,7 @@ export async function encurtarMercadoLivre(
   let cookie = normalizarCookieHeader(config.mercado_livre_cookie);
   if (!cookie) return { ok: false, erro: "Cookie do Mercado Livre nao configurado." };
 
-  const tag = (config.mercado_livre_tag || tagFallback || "").trim();
+  const tag = extrairTagLinkBuilderML(config.mercado_livre_tag) || extrairTagLinkBuilderML(tagFallback);
   const normalizedUrl = normalizeMercadoLivreUrl(url);
 
   const chaveCache = `${marcaId || "global"}|${tag}|${normalizedUrl}`;
@@ -245,10 +273,13 @@ export async function encurtarMercadoLivre(
     });
     if (csrfToken) headers["x-csrf-token"] = csrfToken;
 
+    const payload: { urls: string[]; tag?: string } = { urls: [normalizedUrl] };
+    if (tag) payload.tag = tag;
+
     const response = await fetch("https://www.mercadolivre.com.br/affiliate-program/api/v2/affiliates/createLink", {
       method: "POST",
       headers,
-      body: JSON.stringify({ urls: [normalizedUrl], tag }),
+      body: JSON.stringify(payload),
       signal: AbortSignal.timeout(12_000),
     });
 

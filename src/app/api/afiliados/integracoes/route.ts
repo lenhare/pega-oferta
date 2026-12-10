@@ -89,7 +89,7 @@ export async function PATCH(req: Request) {
       const updates: Parameters<typeof salvarConfigAfiliadoApis>[0] = {};
       if (body.cookie !== undefined && body.cookie.trim()) updates.mercado_livre_cookie = body.cookie.trim();
       if (body.csrf !== undefined) updates.mercado_livre_csrf = body.csrf.trim();
-      if (body.tag !== undefined) updates.mercado_livre_tag = body.tag.trim();
+      if (body.tag !== undefined) updates.mercado_livre_tag = lerTagMercadoLivre(body.tag).word;
       if (body.user_agent !== undefined) updates.mercado_livre_user_agent = body.user_agent.trim();
       salvarConfigAfiliadoApis(updates, marcaId);
     }
@@ -97,7 +97,7 @@ export async function PATCH(req: Request) {
 
     const cfg = getConfigAfiliadoApis(marcaId);
     if (body.testar && cfg.mercado_livre_cookie) {
-      const tagExtraida = lerTagMercadoLivre(body.tag).word || cfg.mercado_livre_tag;
+      const tagExtraida = lerTagMercadoLivre(body.tag).word || lerTagMercadoLivre(cfg.mercado_livre_tag).word;
       const urlTeste = (body.url_teste || "").trim() || "https://www.mercadolivre.com.br/p/MLB19822959";
       teste = await encurtarMercadoLivre(urlTeste, tagExtraida, marcaId);
     }
