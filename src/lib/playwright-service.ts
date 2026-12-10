@@ -50,20 +50,66 @@ function escopoKey(marcaId?: string | null): string {
   return (marcaId || "").trim() || "global";
 }
 
+function encontrarChromiumDoPlaywright(): string | null {
+  const cacheDirs = [
+    process.env.PLAYWRIGHT_BROWSERS_PATH,
+    process.platform === "win32" && process.env.LOCALAPPDATA
+      ? path.join(process.env.LOCALAPPDATA, "ms-playwright")
+      : null,
+    process.platform === "darwin" && process.env.HOME
+      ? path.join(process.env.HOME, "Library", "Caches", "ms-playwright")
+      : null,
+    process.env.HOME ? path.join(process.env.HOME, ".cache", "ms-playwright") : null,
+  ].filter((d): d is string => Boolean(d && fs.existsSync(d)));
+
+  for (const dir of cacheDirs) {
+    try {
+      const pastas = fs
+        .readdirSync(dir)
+        .filter((n) => /^chromium-\d+$/i.test(n))
+        .sort()
+        .reverse();
+      for (const pasta of pastas) {
+        const candidatos =
+          process.platform === "win32"
+            ? [
+                path.join(dir, pasta, "chrome-win64", "chrome.exe"),
+                path.join(dir, pasta, "chrome-win", "chrome.exe"),
+              ]
+            : process.platform === "darwin"
+              ? [
+                  path.join(
+                    dir,
+                    pasta,
+                    "chrome-mac-arm64",
+                    "Google Chrome for Testing.app",
+                    "Contents",
+                    "MacOS",
+                    "Google Chrome for Testing"
+                  ),
+                  path.join(dir, pasta, "chrome-mac", "Chromium.app", "Contents", "MacOS", "Chromium"),
+                ]
+              : [
+                  path.join(dir, pasta, "chrome-linux64", "chrome"),
+                  path.join(dir, pasta, "chrome-linux", "chrome"),
+                ];
+        const achado = candidatos.find((p) => fs.existsSync(p));
+        if (achado) return achado;
+      }
+    } catch {
+      /* ignora pasta sem permissao */
+    }
+  }
+  return null;
+}
+
 export function getChromiumExecutablePath(): string | null {
-  const envPath = process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH || process.env.PUPPETEER_EXECUTABLE_PATH;
+  const envPath =
+    process.env.PLAYWRIGHT_CHROMIUM_EXECUTABLE_PATH ||
+    process.env.PUPPETEER_EXECUTABLE_PATH ||
+    process.env.PEGA_ML_BROWSER;
   if (envPath && fs.existsSync(envPath)) {
     return envPath;
-  }
-
-  const linuxPaths = [
-    "/usr/bin/chromium-browser",
-    "/usr/bin/chromium",
-    "/usr/bin/google-chrome",
-    "/usr/bin/google-chrome-stable",
-  ];
-  for (const p of linuxPaths) {
-    if (fs.existsSync(p)) return p;
   }
 
   if (process.platform === "win32") {
@@ -72,17 +118,45 @@ export function getChromiumExecutablePath(): string | null {
       "C:\\Program Files (x86)\\Google\\Chrome\\Application\\chrome.exe",
       "C:\\Program Files (x86)\\Microsoft\\Edge\\Application\\msedge.exe",
       "C:\\Program Files\\Microsoft\\Edge\\Application\\msedge.exe",
+      "C:\\Program Files\\BraveSoftware\\Brave-Browser\\Application\\brave.exe",
     ];
     const local = process.env.LOCALAPPDATA;
     if (local) {
       winPaths.push(`${local}\\Google\\Chrome\\Application\\chrome.exe`);
       winPaths.push(`${local}\\Microsoft\\Edge\\Application\\msedge.exe`);
+      winPaths.push(`${local}\\BraveSoftware\\Brave-Browser\\Application\\brave.exe`);
     }
     for (const p of winPaths) {
       if (fs.existsSync(p)) return p;
     }
+    return encontrarChromiumDoPlaywright();
   }
-  return null;
+
+  if (process.platform === "darwin") {
+    const macPaths = [
+      "/Applications/Google Chrome.app/Contents/MacOS/Google Chrome",
+      "/Applications/Microsoft Edge.app/Contents/MacOS/Microsoft Edge",
+      "/Applications/Brave Browser.app/Contents/MacOS/Brave Browser",
+      "/Applications/Chromium.app/Contents/MacOS/Chromium",
+    ];
+    for (const p of macPaths) {
+      if (fs.existsSync(p)) return p;
+    }
+    return encontrarChromiumDoPlaywright();
+  }
+
+  const linuxPaths = [
+    "/usr/bin/chromium-browser",
+    "/usr/bin/chromium",
+    "/usr/bin/google-chrome",
+    "/usr/bin/google-chrome-stable",
+    "/usr/bin/microsoft-edge",
+    "/usr/bin/brave-browser",
+  ];
+  for (const p of linuxPaths) {
+    if (fs.existsSync(p)) return p;
+  }
+  return encontrarChromiumDoPlaywright();
 }
 
 export function getPlaywrightWsUrl(customConfig?: Partial<ConfigAfiliadoApis> | null): string {

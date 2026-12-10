@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import { usuarioAtual } from "@/lib/auth";
 import { getConfigAfiliadoApis, getCookieStatus } from "@/lib/afiliado-config";
 import {
+  getChromiumExecutablePath,
   getPlaywrightWsUrl,
   refreshAmazonSession,
   refreshMercadoLivreSession,
@@ -54,6 +55,32 @@ export async function POST(req: Request) {
 
   if (action === "sync_browser") {
     const alvo = platform === "amazon" ? "amazon" : "mercadolivre";
+    const temLocal = Boolean(getChromiumExecutablePath());
+    const wsUrl = getPlaywrightWsUrl(config);
+
+    // Em servidor/Docker sem Chrome local, mas com Playwright remoto conectado:
+    // se ja existem cookies salvos (ex.: via Extensao Chrome), renova e valida a sessao pelo Playwright remoto.
+    if (!temLocal && wsUrl) {
+      const temCookie = alvo === "amazon" ? Boolean(config.amazon_cookie) : Boolean(config.mercado_livre_cookie);
+      if (temCookie) {
+        const result =
+          alvo === "amazon"
+            ? await refreshAmazonSession(config, marcaId)
+            : await refreshMercadoLivreSession(config, marcaId);
+        if (result.success) limparCachesAfiliadoApis();
+        return NextResponse.json(result, { status: result.success ? 200 : 400 });
+      }
+      return NextResponse.json(
+        {
+          success: false,
+          reason: "no_cookie_remote",
+          message:
+            "Playwright remoto conectado, mas esta marca ainda não tem cookie salvo. Use primeiro 'Sincronizar cookies' na Extensão Chrome (ou cole o cookie) para o Playwright remoto poder validar e renovar a sessão.",
+        },
+        { status: 400 }
+      );
+    }
+
     const result = await syncCookiesViaLocalBrowser(alvo, marcaId);
     if (result.success) limparCachesAfiliadoApis();
     return NextResponse.json(result, { status: result.success ? 200 : 400 });
