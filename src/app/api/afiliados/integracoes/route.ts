@@ -98,8 +98,31 @@ export async function PATCH(req: Request) {
     const cfg = getConfigAfiliadoApis(marcaId);
     if (body.testar && cfg.mercado_livre_cookie) {
       const tagExtraida = lerTagMercadoLivre(body.tag).word || lerTagMercadoLivre(cfg.mercado_livre_tag).word;
-      const urlTeste = (body.url_teste || "").trim() || "https://www.mercadolivre.com.br/ofertas";
-      teste = await encurtarMercadoLivre(urlTeste, tagExtraida, marcaId);
+      const candidatas: string[] = [];
+      if ((body.url_teste || "").trim()) {
+        candidatas.push((body.url_teste || "").trim());
+      } else {
+        try {
+          const recente = getDb()
+            .prepare(
+              "SELECT url_original FROM ofertas WHERE loja = 'mercadolivre' AND url_original LIKE '%MLB%' ORDER BY criado_em DESC LIMIT 1"
+            )
+            .get() as { url_original?: string } | undefined;
+          if (recente?.url_original) candidatas.push(recente.url_original);
+        } catch {
+          /* ignora se tabela nao existir */
+        }
+        candidatas.push(
+          "https://www.mercadolivre.com.br/p/MLB55034955",
+          "https://www.mercadolivre.com.br/p/MLB22699234",
+          "https://www.mercadolivre.com.br/p/MLB19822959"
+        );
+      }
+
+      for (const urlTeste of candidatas) {
+        teste = await encurtarMercadoLivre(urlTeste, tagExtraida, marcaId);
+        if (teste.ok) break;
+      }
     }
   } else if (plataforma === "aliexpress") {
     if (body.limpar) {
