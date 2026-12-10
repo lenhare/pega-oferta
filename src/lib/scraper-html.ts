@@ -643,12 +643,20 @@ function extrairAliExpressDeHtml(html: string): Partial<MetadadosProduto> {
     const t = limparTituloPagina(subject);
     if (t) out.tituloPagina = t;
   }
-  const actPrice = html.match(/"formatedActivityPrice"\s*:\s*"[^"]*?([\d.,]+)"/i)?.[1];
+  const actPrice =
+    html.match(/"formatedActivityPrice"\s*:\s*"[^"]*?([\d.,]+)"/i)?.[1] ||
+    html.match(/"discountPrice"\s*:\s*"[^"]*?([\d.,]+)"/i)?.[1] ||
+    html.match(/"minActivityAmount"\s*:\s*\{[^}]*"value"\s*:\s*([\d.]+)/i)?.[1] ||
+    html.match(/"actMinPrice"\s*:\s*([\d.]+)/i)?.[1] ||
+    html.match(/"minAmount"\s*:\s*\{[^}]*"value"\s*:\s*([\d.]+)/i)?.[1];
   if (actPrice) {
     const p = parseNumeroPreco(actPrice);
     if (p >= 1 && p <= 200_000) out.precoAtual = p;
   }
-  const origPrice = html.match(/"formatedPrice"\s*:\s*"[^"]*?([\d.,]+)"/i)?.[1];
+  const origPrice =
+    html.match(/"formatedPrice"\s*:\s*"[^"]*?([\d.,]+)"/i)?.[1] ||
+    html.match(/"origMinPrice"\s*:\s*([\d.]+)/i)?.[1] ||
+    html.match(/"maxAmount"\s*:\s*\{[^}]*"value"\s*:\s*([\d.]+)/i)?.[1];
   if (origPrice) {
     const old = parseNumeroPreco(origPrice);
     if (old > (out.precoAtual || 0) && old <= 250_000) out.precoAntigo = old;

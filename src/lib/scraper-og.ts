@@ -4,7 +4,7 @@ import { getDbV3 } from "./db-v3";
 import { detectarLoja, type LojaDetectada } from "./afiliado";
 import { getConfigAfiliadoApis } from "./afiliado-config";
 import { DEFAULT_USER_AGENT, getPlatformHeaders } from "./browser-headers";
-import { encurtarMercadoLivre, unwrapMLDeviceConfigUrl } from "./afiliado-apis";
+import { buscarProdutoAliExpressApi, encurtarMercadoLivre, unwrapMLDeviceConfigUrl } from "./afiliado-apis";
 import { buscarMetadadosMercadoLivreApi } from "./mercadolivre-api";
 import { consultaShopee, credenciaisShopee } from "./shopee-api";
 import {
@@ -320,6 +320,17 @@ export async function extrairMetadadosUrl(
     const mlApiMeta = await buscarMetadadosMercadoLivreApi(alvo);
     if (mlApiMeta && (mlApiMeta.imagemUrl || mlApiMeta.tituloPagina || mlApiMeta.precoAtual > 0)) {
       meta = mesclarMetadados(meta, mlApiMeta);
+      if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
+        return meta;
+      }
+    }
+  }
+
+  // 1c. AliExpress: API oficial productdetail.get primeiro (titulo, foto e preco em BRL sem SPA)
+  if (loja === "aliexpress") {
+    const aliMeta = await buscarProdutoAliExpressApi(alvo, marcaId);
+    if (aliMeta && (aliMeta.imagemUrl || aliMeta.tituloPagina || aliMeta.precoAtual > 0)) {
+      meta = mesclarMetadados(meta, aliMeta);
       if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
         return meta;
       }

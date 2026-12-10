@@ -428,6 +428,109 @@ export async function encurtarMercadoLivre(
   }
 }
 
+export function extrairProductIdAliExpress(urlStr: string): string {
+  if (!urlStr) return "";
+  const m =
+    urlStr.match(/\/(?:item|i)\/(\d{6,})\.html/i) ||
+    urlStr.match(/[?&](?:productId|itemId|product_id)=(\d{6,})/i) ||
+    urlStr.match(/\/(\d{12,})(?:\.html|[/?#]|$)/);
+  return m?.[1] || "";
+}
+
+/**
+ * Busca titulo, foto e preco em BRL direto pela API oficial AliExpress Affiliate
+ * (`aliexpress.affiliate.productdetail.get`), usando o mesmo App Key / App Secret do encurtador.
+ */
+export async function buscarProdutoAliExpressApi(
+  urlStr: string,
+  marcaId?: string | null
+): Promise<{ imagemUrl: string; tituloPagina: string; precoAtual: number; precoAntigo: number } | null> {
+  const config = getConfigAfiliadoApis(marcaId);
+  const appKey = config.aliexpress_app_key;
+  const appSecret = config.aliexpress_app_secret;
+  if (!appKey || !appSecret) return null;
+
+  const productId = extrairProductIdAliExpress(urlStr);
+  if (!productId) return null;
+
+  const timestamp = new Date().toISOString().replace(/T/, " ").replace(/\..+/, "");
+  const params: Record<string, string> = {
+    method: "aliexpress.affiliate.productdetail.get",
+    app_key: appKey,
+    timestamp,
+    format: "json",
+    v: "2.0",
+    sign_method: "md5",
+    product_ids: productId,
+    target_currency: "BRL",
+    target_language: "PT",
+  };
+  if (config.aliexpress_tracking_id) {
+    params.tracking_id = config.aliexpress_tracking_id;
+  }
+
+  const sortedKeys = Object.keys(params).sort();
+  let queryStr = "";
+  for (const k of sortedKeys) queryStr += k + params[k];
+  const sign = crypto
+    .createHash("md5")
+    .update(appSecret + queryStr + appSecret)
+    .digest("hex")
+    .toUpperCase();
+
+  try {
+    const searchParams = new URLSearchParams({ ...params, sign });
+    const response = await fetch(`https://api-sg.aliexpress.com/sync?${searchParams.toString()}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(10_000),
+    });
+    if (!response.ok) return null;
+
+    const data = (await response.json()) as {
+      aliexpress_affiliate_productdetail_get_response?: {
+        resp_result?: {
+          result?: {
+            products?: {
+              product?: Array<{
+                product_title?: string;
+                target_sale_price?: string | number;
+                sale_price?: string | number;
+                target_original_price?: string | number;
+                original_price?: string | number;
+                product_main_image_url?: string;
+              }>;
+            };
+          };
+        };
+      };
+    };
+
+    const prod =
+      data.aliexpress_affiliate_productdetail_get_response?.resp_result?.result?.products?.product?.[0];
+    if (!prod) return null;
+
+    const parseNum = (v: string | number | undefined): number => {
+      if (typeof v === "number") return Number.isFinite(v) ? v : 0;
+      const n = Number(String(v || "").replace(",", ".").replace(/[^\d.]/g, ""));
+      return Number.isFinite(n) ? n : 0;
+    };
+
+    const precoAtual = parseNum(prod.target_sale_price ?? prod.sale_price);
+    const origRaw = parseNum(prod.target_original_price ?? prod.original_price);
+    const precoAntigo = origRaw > precoAtual ? origRaw : 0;
+
+    return {
+      tituloPagina: (prod.product_title || "").trim(),
+      imagemUrl: (prod.product_main_image_url || "").trim(),
+      precoAtual,
+      precoAntigo,
+    };
+  } catch (e) {
+    console.warn("[AliExpress API] Falha em productdetail.get:", e instanceof Error ? e.message : e);
+    return null;
+  }
+}
+
 /**
  * 3. ALIEXPRESS TOP API (aliexpress.affiliate.link.generate -> s.click.aliexpress.com/e/...) (isolado por marcaId)
  */
