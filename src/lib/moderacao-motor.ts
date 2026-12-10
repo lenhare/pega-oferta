@@ -199,7 +199,7 @@ export async function processarEventoModeracao(
       return { acao: "erro", detalhe: "Nenhuma marca configurada para conversao de links." };
     }
 
-    const oferta = await parsearTextoOferta(evento.texto, marca, true);
+    const oferta = await parsearTextoOferta(evento.texto, marca);
     const ehParceira = ehLojaOficial(oferta.loja) || (oferta.loja === "awin" && oferta.convertido);
     if (!ehParceira) {
       return { acao: "ignorado", detalhe: "Link nao pertence a loja parceira." };
