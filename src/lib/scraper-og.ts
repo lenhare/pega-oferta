@@ -4,6 +4,7 @@ import { getDbV3 } from "./db-v3";
 import { detectarLoja, type LojaDetectada } from "./afiliado";
 import { getConfigAfiliadoApis } from "./afiliado-config";
 import { DEFAULT_USER_AGENT, getPlatformHeaders } from "./browser-headers";
+import { encurtarMercadoLivre, unwrapMLDeviceConfigUrl } from "./afiliado-apis";
 import { buscarMetadadosMercadoLivreApi } from "./mercadolivre-api";
 import { consultaShopee, credenciaisShopee } from "./shopee-api";
 import {
@@ -223,6 +224,55 @@ async function extrairViaPlaywright(
   }
 }
 
+/**
+ * Estrategia de vitrine /social/ do Mercado Livre (usada quando ha cookie do Link Builder):
+ * converte a URL do produto em meli.la / /social/ e le a pagina publica da vitrine (sem cookies de login),
+ * onde o ML entrega _n.ctx.r= com titulo, foto em alta resolucao, preco atual e preco antigo sem CAPTCHA.
+ */
+async function extrairMercadoLivreViaStorefront(
+  urlStr: string,
+  marcaId?: string | null
+): Promise<MetadadosProduto | null> {
+  const config = getConfigAfiliadoApis(marcaId);
+  let storefrontUrl = urlStr;
+
+  const jaEhVitrine = /meli\.la|\/social\//i.test(urlStr);
+  if (!jaEhVitrine) {
+    if (!config.mercado_livre_cookie) return null;
+    const conv = await encurtarMercadoLivre(urlStr, "", marcaId);
+    if (!conv.ok || !conv.link || !/meli\.la|\/social\//i.test(conv.link)) {
+      return null;
+    }
+    storefrontUrl = conv.link;
+  }
+
+  const headers = getPlatformHeaders("mercadolivre", config);
+  delete headers["Accept-Encoding"];
+  delete headers["cookie"];
+  delete headers["Cookie"];
+
+  const resp = await buscarHtmlComHeaders(storefrontUrl, headers, 10_000);
+  const unwrapped = unwrapMLDeviceConfigUrl(resp.finalUrl || storefrontUrl);
+
+  let html = resp.html;
+  let finalUrl = unwrapped;
+
+  if (unwrapped !== (resp.finalUrl || storefrontUrl)) {
+    const sub = await buscarHtmlComHeaders(unwrapped, headers, 10_000);
+    if (sub.ok && !sub.bloqueado && sub.html) {
+      html = sub.html;
+      finalUrl = unwrapMLDeviceConfigUrl(sub.finalUrl || unwrapped);
+    }
+  }
+
+  if (!html || ehUrlBloqueio(finalUrl)) return null;
+  const parsed = extrairMetadadosDeHtml(html, finalUrl);
+  if (parsed.tituloPagina || parsed.imagemUrl || parsed.precoAtual > 0) {
+    return parsed;
+  }
+  return null;
+}
+
 export async function extrairMetadadosUrl(
   urlStr: string,
   marcaId?: string | null
@@ -257,8 +307,16 @@ export async function extrairMetadadosUrl(
     }
   }
 
-  // 1b. Mercado Livre: API oficial OAuth2 primeiro (instantanea e sem CAPTCHA)
+  // 1b. Mercado Livre: vitrine /social/ via Link Builder (titulo, foto e preco sem CAPTCHA) + API oficial OAuth2
   if (loja === "mercadolivre") {
+    const storefrontMeta = await extrairMercadoLivreViaStorefront(alvo, marcaId).catch(() => null);
+    if (storefrontMeta && (storefrontMeta.imagemUrl || storefrontMeta.tituloPagina || storefrontMeta.precoAtual > 0)) {
+      meta = mesclarMetadados(meta, storefrontMeta);
+      if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
+        return meta;
+      }
+    }
+
     const mlApiMeta = await buscarMetadadosMercadoLivreApi(alvo);
     if (mlApiMeta && (mlApiMeta.imagemUrl || mlApiMeta.tituloPagina || mlApiMeta.precoAtual > 0)) {
       meta = mesclarMetadados(meta, mlApiMeta);

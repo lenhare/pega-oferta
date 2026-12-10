@@ -356,21 +356,164 @@ function extrairAmazonDeHtml(html: string): Partial<MetadadosProduto> {
   return out;
 }
 
-function extrairMercadoLivreDeHtml(html: string): Partial<MetadadosProduto> {
+function extrairStorefrontSocialML(html: string): Partial<MetadadosProduto> {
   const out: Partial<MetadadosProduto> = {};
+  const idx = html.indexOf("_n.ctx.r=");
+  if (idx === -1) return out;
+
+  const startOfJson = html.slice(idx + 9);
+  let openBraces = 0;
+  let endIdx = -1;
+  let inString = false;
+  let escapeNext = false;
+  for (let i = 0; i < startOfJson.length; i++) {
+    const ch = startOfJson[i];
+    if (escapeNext) {
+      escapeNext = false;
+      continue;
+    }
+    if (ch === "\\") {
+      escapeNext = true;
+      continue;
+    }
+    if (ch === '"') {
+      inString = !inString;
+      continue;
+    }
+    if (!inString) {
+      if (ch === "{") openBraces++;
+      else if (ch === "}") {
+        openBraces--;
+        if (openBraces === 0) {
+          endIdx = i;
+          break;
+        }
+      }
+    }
+  }
+
+  if (endIdx === -1) return out;
+
+  let parsedState: Record<string, unknown> | null = null;
+  try {
+    parsedState = JSON.parse(startOfJson.slice(0, endIdx + 1)) as Record<string, unknown>;
+  } catch {
+    return out;
+  }
+
+  // Descobre o item_id/product_id compartilhado na vitrine /social/
+  const appProps = parsedState?.appProps as Record<string, unknown> | undefined;
+  const pageProps = appProps?.pageProps as Record<string, unknown> | undefined;
+  const melidataSocial = pageProps?.melidataSocial as { event_data?: { item_id?: string } } | undefined;
+  const dataTrack = pageProps?.data as
+    | { track?: { page_view?: { affiliates_event?: { event_data?: { item_id?: string } } } } }
+    | undefined;
+
+  let targetId =
+    melidataSocial?.event_data?.item_id ||
+    dataTrack?.track?.page_view?.affiliates_event?.event_data?.item_id ||
+    "";
+
+  if (!targetId) {
+    const itemIdMatch = html.match(/"item_id"\s*:\s*["'](MLB\d+)["']/i);
+    const prodIdMatch = html.match(/"product_id"\s*:\s*["'](MLB\d+)["']/i);
+    targetId = itemIdMatch?.[1] || prodIdMatch?.[1] || "";
+  }
+
+  type Polycard = {
+    metadata?: { id?: string; product_id?: string; pid?: string; user_product_id?: string };
+    components?: Array<{
+      type?: string;
+      title?: { text?: string };
+      price?: {
+        current_price?: { value?: number | string };
+        previous_price?: { value?: number | string };
+      };
+    }>;
+    pictures?: { pictures?: Array<{ id?: string; unique_id?: string; url?: string }> };
+  };
+
+  const cleanTarget = targetId.replace(/^ML[A-Z]P?U?/i, "");
+  let primeiroPolycard: Polycard | null = null;
+
+  const findProductInState = (obj: unknown): Polycard | null => {
+    if (!obj || typeof obj !== "object") return null;
+    if (Array.isArray(obj)) {
+      for (const el of obj) {
+        const hit = findProductInState(el);
+        if (hit) return hit;
+      }
+      return null;
+    }
+    const rec = obj as Record<string, unknown>;
+    if (rec.metadata && typeof rec.metadata === "object" && Array.isArray(rec.components)) {
+      const poly = rec as unknown as Polycard;
+      if (!primeiroPolycard) primeiroPolycard = poly;
+      if (cleanTarget) {
+        const md = poly.metadata || {};
+        const candidatos = [md.id, md.product_id, md.pid, md.user_product_id]
+          .filter(Boolean)
+          .map((x) => String(x).replace(/^ML[A-Z]P?U?/i, ""));
+        if (candidatos.includes(cleanTarget)) return poly;
+      }
+    }
+    for (const key of Object.keys(rec)) {
+      const hit = findProductInState(rec[key]);
+      if (hit) return hit;
+    }
+    return null;
+  };
+
+  const polycard = findProductInState(parsedState) || primeiroPolycard;
+  if (!polycard) return out;
+
+  if (Array.isArray(polycard.components)) {
+    const titleComp = polycard.components.find((c) => c.type === "title");
+    if (titleComp?.title?.text) {
+      const t = limparTituloPagina(titleComp.title.text);
+      if (t) out.tituloPagina = t;
+    }
+    const priceComp = polycard.components.find((c) => c.type === "price");
+    if (priceComp?.price?.current_price?.value !== undefined) {
+      const p = parseNumeroPreco(String(priceComp.price.current_price.value));
+      if (p >= 1 && p <= 200_000) out.precoAtual = p;
+    }
+    if (priceComp?.price?.previous_price?.value !== undefined) {
+      const old = parseNumeroPreco(String(priceComp.price.previous_price.value));
+      if (old > (out.precoAtual || 0) && old <= 250_000) out.precoAntigo = old;
+    }
+  }
+
+  const pic = polycard.pictures?.pictures?.[0];
+  if (pic) {
+    const picId = pic.id || pic.unique_id;
+    const rawImg = picId ? `https://http2.mlstatic.com/D_NQ_NP_${picId}-O.webp` : pic.url || "";
+    const ok = imagemValida(rawImg);
+    if (ok) out.imagemUrl = ok;
+  }
+
+  return out;
+}
+
+function extrairMercadoLivreDeHtml(html: string): Partial<MetadadosProduto> {
+  const out: Partial<MetadadosProduto> = html.includes("_n.ctx.r=") ? extrairStorefrontSocialML(html) : {};
 
   // Titulo: h1.ui-pdp-title
-  const h1 = html.match(/<h1[^>]*class=["'][^"']*ui-pdp-title[^"']*["'][^>]*>([\s\S]*?)<\/h1>/i)?.[1];
-  if (h1) {
-    const t = limparTituloPagina(h1.replace(/<[^>]+>/g, " "));
-    if (t) out.tituloPagina = t;
+  if (!out.tituloPagina) {
+    const h1 = html.match(/<h1[^>]*class=["'][^"']*ui-pdp-title[^"']*["'][^>]*>([\s\S]*?)<\/h1>/i)?.[1];
+    if (h1) {
+      const t = limparTituloPagina(h1.replace(/<[^>]+>/g, " "));
+      if (t) out.tituloPagina = t;
+    }
   }
 
   // Imagem: og:image ou galeria mlstatic
-  const ogImg = extrairMetaConteudo(html, "property", "og:image");
-  if (ogImg) {
-    const ok = imagemValida(ogImg);
-    if (ok) out.imagemUrl = ok;
+  if (!out.imagemUrl) {
+    const ogImg = extrairMetaConteudo(html, "property", "og:image");
+    if (ogImg) {
+      const ok = imagemValida(ogImg);
+      if (ok) out.imagemUrl = ok;
+    }
   }
   if (!out.imagemUrl) {
     const mlImg = html.match(/https:\/\/http2\.mlstatic\.com\/D_(?:NQ_NP|Q_NP)_[^"'\s<>]+?\.(?:webp|jpg|jpeg)/i)?.[0];
@@ -378,10 +521,12 @@ function extrairMercadoLivreDeHtml(html: string): Partial<MetadadosProduto> {
   }
 
   // Preco atual: meta itemprop="price" ou .ui-pdp-price__second-line
-  const metaPrice = extrairMetaConteudo(html, "itemprop", "price");
-  if (metaPrice) {
-    const p = parseNumeroPreco(metaPrice);
-    if (p >= 1 && p <= 200_000) out.precoAtual = p;
+  if (!out.precoAtual) {
+    const metaPrice = extrairMetaConteudo(html, "itemprop", "price");
+    if (metaPrice) {
+      const p = parseNumeroPreco(metaPrice);
+      if (p >= 1 && p <= 200_000) out.precoAtual = p;
+    }
   }
   if (!out.precoAtual) {
     const secondLine = html.match(

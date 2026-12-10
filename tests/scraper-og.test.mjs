@@ -225,3 +225,29 @@ test("extrairMetadadosDeHtml pega valor com cupom no Mercado Livre", () => {
   assert.equal(mOff.precoAtual, 450);
   assert.equal(mOff.precoAntigo, 500);
 });
+
+test("extrairMetadadosDeHtml extrai titulo, foto e precos da vitrine /social/ (_n.ctx.r=) do Mercado Livre", () => {
+  const state = {
+    appProps: {
+      pageProps: {
+        melidataSocial: { event_data: { item_id: "MLB55034955" } },
+        polycards: [
+          {
+            metadata: { product_id: "MLB55034955" },
+            components: [
+              { type: "title", title: { text: "Celular Smartphone Samsung A07 4G 128GB Preto" } },
+              { type: "price", price: { current_price: { value: 649.9 }, previous_price: { value: 899 } } },
+            ],
+            pictures: { pictures: [{ id: "987654-MLB123456" }] },
+          },
+        ],
+      },
+    },
+  };
+  const html = `<html><head><meta property="og:image" content="https://example.com/avatar.jpg" /></head><body><script>window._n={};_n.ctx={};_n.ctx.r=${JSON.stringify(state)};</script></body></html>`;
+  const m = extrairMetadadosDeHtml(html, "https://www.mercadolivre.com.br/social/descontoverso");
+  assert.equal(m.tituloPagina, "Celular Smartphone Samsung A07 4G 128GB Preto");
+  assert.equal(m.precoAtual, 649.9);
+  assert.equal(m.precoAntigo, 899);
+  assert.equal(m.imagemUrl, "https://http2.mlstatic.com/D_NQ_NP_987654-MLB123456-O.webp");
+});
