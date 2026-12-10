@@ -239,7 +239,10 @@ async function mlApiGetJson<T>(endpoint: string, tentarRefresh = true): Promise<
       return null;
     }
 
-    if (!res.ok) return null;
+    if (!res.ok) {
+      console.warn(`[ML API] GET ${endpoint} retornou HTTP ${res.status}`);
+      return null;
+    }
     return (await res.json()) as T;
   } catch {
     return null;
@@ -250,7 +253,9 @@ interface MlItemApi {
   id?: string;
   title?: string;
   price?: number;
+  base_price?: number;
   original_price?: number | null;
+  sale_price?: { amount?: number; regular_amount?: number | null } | null;
   secure_thumbnail?: string;
   thumbnail?: string;
   pictures?: Array<{ secure_url?: string; url?: string }>;
@@ -275,9 +280,31 @@ interface MlProductItemsApi {
   }>;
 }
 
+interface MlSearchApi {
+  results?: Array<{
+    id?: string;
+    catalog_product_id?: string | null;
+    title?: string;
+    price?: number;
+    original_price?: number | null;
+    sale_price?: { amount?: number; regular_amount?: number | null } | null;
+    thumbnail?: string;
+  }>;
+}
+
 function extrairMetaDeItem(item: MlItemApi): MetadadosProduto {
-  const precoAtual = typeof item.price === "number" && item.price > 0 ? item.price : 0;
-  const orig = typeof item.original_price === "number" && item.original_price > precoAtual ? item.original_price : 0;
+  const saleAmt = typeof item.sale_price?.amount === "number" && item.sale_price.amount > 0 ? item.sale_price.amount : 0;
+  const precoAtual =
+    saleAmt ||
+    (typeof item.price === "number" && item.price > 0 ? item.price : 0) ||
+    (typeof item.base_price === "number" && item.base_price > 0 ? item.base_price : 0);
+  const regAmt =
+    typeof item.sale_price?.regular_amount === "number" && item.sale_price.regular_amount > precoAtual
+      ? item.sale_price.regular_amount
+      : 0;
+  const orig =
+    regAmt ||
+    (typeof item.original_price === "number" && item.original_price > precoAtual ? item.original_price : 0);
   const foto = normalizarImagemMl(
     item.pictures?.[0]?.secure_url || item.pictures?.[0]?.url || item.secure_thumbnail || item.thumbnail
   );
@@ -301,8 +328,18 @@ export async function buscarMetadadosMercadoLivreApi(urlStr: string): Promise<Me
 
   if (itemId) {
     const item = await mlApiGetJson<MlItemApi>(`/items/${encodeURIComponent(itemId)}`);
-    if (item && (item.title || item.price)) {
-      return extrairMetaDeItem(item);
+    if (item && (item.title || item.price || item.sale_price?.amount)) {
+      const m = extrairMetaDeItem(item);
+      if (m.precoAtual <= 0) {
+        const sp = await mlApiGetJson<{ amount?: number; regular_amount?: number | null }>(
+          `/items/${encodeURIComponent(itemId)}/sale_price`
+        );
+        if (sp?.amount && sp.amount > 0) {
+          m.precoAtual = sp.amount;
+          if (sp.regular_amount && sp.regular_amount > m.precoAtual) m.precoAntigo = sp.regular_amount;
+        }
+      }
+      return m;
     }
   }
 
@@ -328,15 +365,60 @@ export async function buscarMetadadosMercadoLivreApi(urlStr: string): Promise<Me
         }
       }
 
+      // Fallback 1: /products/{id}/items?status=active
       if (precoAtual <= 0) {
         const lista = await mlApiGetJson<MlProductItemsApi>(
-          `/products/${encodeURIComponent(productId)}/items?limit=1`
+          `/products/${encodeURIComponent(productId)}/items?status=active&limit=5`
         );
-        const primeiro = lista?.results?.[0];
-        if (primeiro?.price && primeiro.price > 0) {
-          precoAtual = primeiro.price;
-          if (primeiro.original_price && primeiro.original_price > precoAtual) {
-            precoAntigo = primeiro.original_price;
+        const resultados = lista?.results || [];
+        const comPreco = resultados.find((r) => typeof r.price === "number" && r.price > 0);
+        if (comPreco && comPreco.price) {
+          precoAtual = comPreco.price;
+          if (comPreco.original_price && comPreco.original_price > precoAtual) {
+            precoAntigo = comPreco.original_price;
+          }
+        } else if (resultados[0]?.item_id) {
+          const primeiroItem = await mlApiGetJson<MlItemApi>(`/items/${encodeURIComponent(resultados[0].item_id)}`);
+          if (primeiroItem) {
+            const m = extrairMetaDeItem(primeiroItem);
+            if (m.precoAtual > 0) precoAtual = m.precoAtual;
+            if (m.precoAntigo > precoAtual) precoAntigo = m.precoAntigo;
+          }
+        }
+      }
+
+      // Fallback 2: busca oficial por catalog_product_id
+      if (precoAtual <= 0) {
+        const busca = await mlApiGetJson<MlSearchApi>(
+          `/sites/MLB/search?catalog_product_id=${encodeURIComponent(productId)}&limit=5`
+        );
+        const hit =
+          busca?.results?.find((r) => r.catalog_product_id === productId && (r.sale_price?.amount || r.price)) ||
+          busca?.results?.find((r) => r.sale_price?.amount || r.price);
+        if (hit) {
+          const p = hit.sale_price?.amount || hit.price || 0;
+          if (p > 0) {
+            precoAtual = p;
+            const orig = hit.sale_price?.regular_amount || hit.original_price || 0;
+            if (orig > precoAtual) precoAntigo = orig;
+          }
+        }
+      }
+
+      // Fallback 3: busca pelo titulo com match exato de catalog_product_id
+      if (precoAtual <= 0 && tituloPagina) {
+        const busca = await mlApiGetJson<MlSearchApi>(
+          `/sites/MLB/search?q=${encodeURIComponent(tituloPagina.slice(0, 80))}&limit=10`
+        );
+        const hit = busca?.results?.find(
+          (r) => r.catalog_product_id === productId && ((r.sale_price?.amount || r.price || 0) > 0)
+        );
+        if (hit) {
+          const p = hit.sale_price?.amount || hit.price || 0;
+          if (p > 0) {
+            precoAtual = p;
+            const orig = hit.sale_price?.regular_amount || hit.original_price || 0;
+            if (orig > precoAtual) precoAntigo = orig;
           }
         }
       }
