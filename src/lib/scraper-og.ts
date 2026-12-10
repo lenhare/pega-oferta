@@ -179,24 +179,42 @@ async function extrairViaPlaywright(
     }
 
     const page = await context.newPage();
+    await page.addInitScript(() => {
+      Object.defineProperty(navigator, "webdriver", { get: () => undefined });
+    });
+
     await page.route("**/*", (route) => {
       const tipo = route.request().resourceType();
-      if (tipo === "image" || tipo === "font" || tipo === "media" || tipo === "stylesheet") {
+      const bloquear =
+        loja === "mercadolivre"
+          ? tipo === "font" || tipo === "media"
+          : tipo === "image" || tipo === "font" || tipo === "media" || tipo === "stylesheet";
+      if (bloquear) {
         route.abort().catch(() => {});
       } else {
         route.continue().catch(() => {});
       }
     });
 
-    await page.goto(urlStr, { waitUntil: "domcontentloaded", timeout: 12_000 });
-    await page.waitForLoadState("load", { timeout: 6_000 }).catch(() => {});
+    await page.goto(urlStr, { waitUntil: "domcontentloaded", timeout: 25_000 });
+    if (loja === "mercadolivre") {
+      await page
+        .waitForSelector('h1.ui-pdp-title, .ui-pdp-price, meta[itemprop="price"]', { timeout: 5_000 })
+        .catch(() => {});
+    } else {
+      await page.waitForLoadState("load", { timeout: 6_000 }).catch(() => {});
+    }
 
     const finalUrl = page.url();
-    if (ehUrlBloqueio(finalUrl)) return { ...VAZIO };
+    if (ehUrlBloqueio(finalUrl)) {
+      console.warn(`[Scraper Playwright:${loja}] Redirecionado para verificacao/bloqueio: ${finalUrl}`);
+      return { ...VAZIO };
+    }
 
     const html = (await page.content()).slice(0, 2_000_000);
     return extrairMetadadosDeHtml(html, finalUrl);
-  } catch {
+  } catch (err) {
+    console.warn(`[Scraper Playwright:${loja}] Falha ao raspar ${urlStr}:`, err instanceof Error ? err.message : err);
     return { ...VAZIO };
   } finally {
     if (context) await context.close().catch(() => {});

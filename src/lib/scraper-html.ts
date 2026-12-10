@@ -373,7 +373,7 @@ function extrairMercadoLivreDeHtml(html: string): Partial<MetadadosProduto> {
     if (ok) out.imagemUrl = ok;
   }
   if (!out.imagemUrl) {
-    const mlImg = html.match(/https:\/\/http2\.mlstatic\.com\/D_NQ_NP_[^"'\s<>]+?\.(?:webp|jpg|jpeg)/i)?.[0];
+    const mlImg = html.match(/https:\/\/http2\.mlstatic\.com\/D_(?:NQ_NP|Q_NP)_[^"'\s<>]+?\.(?:webp|jpg|jpeg)/i)?.[0];
     if (mlImg) out.imagemUrl = imagemValida(mlImg);
   }
 
