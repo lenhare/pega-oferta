@@ -321,15 +321,16 @@ export async function encurtarMercadoLivre(
 
     const extrairUrlCurta = (item: Record<string, unknown> | undefined): string | null => {
       if (!item) return null;
-      const s = item.short_url || item.shortenedUrl;
+      const s = item.short_url || item.shortenedUrl || item.shortUrl || item.short_link;
       if (typeof s === "string" && s.startsWith("http")) return s;
-      const l = item.link;
+      const l = item.link || item.url;
       if (
         typeof l === "string" &&
         l.startsWith("http") &&
         l !== normalizedUrl &&
         l !== url &&
-        !l.startsWith(normalizedUrl)
+        !l.startsWith(normalizedUrl) &&
+        (/meli\.la|\/sec\/|matt_word=/i.test(l) || Boolean(item.link))
       ) {
         return l;
       }
@@ -340,10 +341,15 @@ export async function encurtarMercadoLivre(
       const u = data.urls[0] as Record<string, unknown>;
       const short = extrairUrlCurta(u);
       if (short) return short;
-      if (u.error || u.status === "error") {
-        const err = new Error(
-          `ML nao gerou link para este produto: ${String(u.error || u.message || "nao elegivel")}`
-        ) as RetriableError;
+      const statusLower = typeof u.status === "string" ? u.status.toLowerCase() : "";
+      if (
+        u.error ||
+        u.error_code ||
+        u.error_message ||
+        (statusLower && statusLower !== "ok" && statusLower !== "success")
+      ) {
+        const detalhe = String(u.error_message || u.error || u.message || u.error_code || u.status || "nao elegivel");
+        const err = new Error(`ML nao gerou link para este produto: ${detalhe}`) as RetriableError;
         err.productSpecific = true;
         err.nonRetriable = true;
         throw err;
@@ -363,7 +369,10 @@ export async function encurtarMercadoLivre(
     const direct = extrairUrlCurta(data);
     if (direct) return direct;
 
-    const err = new Error("Mercado Livre nao retornou URL encurtada (short_url)") as RetriableError;
+    const resumo = text.replace(/\s+/g, " ").slice(0, 260);
+    const err = new Error(
+      `Mercado Livre nao retornou URL encurtada (short_url) [tag=${tag || "vazia"}]: ${resumo}`
+    ) as RetriableError;
     err.productSpecific = true;
     err.nonRetriable = true;
     throw err;

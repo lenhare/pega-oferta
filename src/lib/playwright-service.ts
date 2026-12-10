@@ -427,13 +427,15 @@ export async function generateMLLinkViaPlaywright(
       async ({ urlArg, tagArg }) => {
         try {
           const metaCsrf = document.querySelector('meta[name="csrf-token"]')?.getAttribute("content") || "";
+          const payload: { urls: string[]; tag?: string } = { urls: [urlArg] };
+          if (tagArg) payload.tag = tagArg;
           const res = await fetch("/affiliate-program/api/v2/affiliates/createLink", {
             method: "POST",
             headers: {
               "Content-Type": "application/json",
               "x-csrf-token": metaCsrf,
             },
-            body: JSON.stringify({ urls: [urlArg], tag: tagArg }),
+            body: JSON.stringify(payload),
           });
           if (!res.ok) {
             const errText = await res.text();

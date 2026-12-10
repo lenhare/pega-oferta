@@ -98,7 +98,7 @@ export async function PATCH(req: Request) {
     const cfg = getConfigAfiliadoApis(marcaId);
     if (body.testar && cfg.mercado_livre_cookie) {
       const tagExtraida = lerTagMercadoLivre(body.tag).word || lerTagMercadoLivre(cfg.mercado_livre_tag).word;
-      const urlTeste = (body.url_teste || "").trim() || "https://www.mercadolivre.com.br/p/MLB19822959";
+      const urlTeste = (body.url_teste || "").trim() || "https://www.mercadolivre.com.br/ofertas";
       teste = await encurtarMercadoLivre(urlTeste, tagExtraida, marcaId);
     }
   } else if (plataforma === "aliexpress") {
