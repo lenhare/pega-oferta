@@ -4,6 +4,7 @@ import { getDbV3 } from "./db-v3";
 import { detectarLoja, type LojaDetectada } from "./afiliado";
 import { getConfigAfiliadoApis } from "./afiliado-config";
 import { DEFAULT_USER_AGENT, getPlatformHeaders } from "./browser-headers";
+import { buscarMetadadosMercadoLivreApi } from "./mercadolivre-api";
 import { consultaShopee, credenciaisShopee } from "./shopee-api";
 import {
   connectBrowser,
@@ -250,6 +251,17 @@ export async function extrairMetadadosUrl(
     const apiMeta = await extrairShopeeViaApi(alvo, marcaId);
     if (apiMeta && (apiMeta.imagemUrl || apiMeta.tituloPagina || apiMeta.precoAtual > 0)) {
       meta = mesclarMetadados(meta, apiMeta);
+      if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
+        return meta;
+      }
+    }
+  }
+
+  // 1b. Mercado Livre: API oficial OAuth2 primeiro (instantanea e sem CAPTCHA)
+  if (loja === "mercadolivre") {
+    const mlApiMeta = await buscarMetadadosMercadoLivreApi(alvo);
+    if (mlApiMeta && (mlApiMeta.imagemUrl || mlApiMeta.tituloPagina || mlApiMeta.precoAtual > 0)) {
+      meta = mesclarMetadados(meta, mlApiMeta);
       if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
         return meta;
       }

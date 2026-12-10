@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Bot, Check, Cookie, Globe, KeyRound, Loader2, RefreshCw, Trash2, Wifi } from "lucide-react";
+import { Bot, Check, Cookie, Copy, ExternalLink, Globe, KeyRound, Loader2, RefreshCw, Trash2, Wifi } from "lucide-react";
 
 interface IntegracoesStatus {
   marca_id: string | null;
@@ -336,6 +336,195 @@ export function MercadoLivreCookieCard({ marcaId, mlTag }: { marcaId?: string; m
             onClick={() => salvar(true)}
             disabled={salvando || sincronizando}
             className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-linha px-2.5 text-xs font-medium text-tinta-2 hover:bg-fundo"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Limpar</span>
+          </button>
+        )}
+      </div>
+      {msg && (
+        <p className={`mt-2 break-all text-[11.5px] font-semibold ${msg.ok ? "text-ok" : "text-erro"}`}>{msg.texto}</p>
+      )}
+      <MercadoLivreApiOAuthCard />
+    </div>
+  );
+}
+
+/** API Oficial OAuth2 do Mercado Livre (global): busca titulo, foto e preco por MLB_ID sem CAPTCHA */
+function MercadoLivreApiOAuthCard() {
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [temSecret, setTemSecret] = useState(false);
+  const [configurado, setConfigurado] = useState(false);
+  const [conectado, setConectado] = useState(false);
+  const [redirectUri, setRedirectUri] = useState("");
+  const [ocupado, setOcupado] = useState<string | null>(null);
+  const [copiado, setCopiado] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  useEffect(() => {
+    fetch("/api/afiliados/mercadolivre/oauth")
+      .then((r) => r.json())
+      .then((d: {
+        client_id?: string;
+        tem_secret?: boolean;
+        configurado?: boolean;
+        conectado?: boolean;
+        redirect_uri?: string;
+      }) => {
+        setClientId(d.client_id || "");
+        setTemSecret(Boolean(d.tem_secret));
+        setConfigurado(Boolean(d.configurado));
+        setConectado(Boolean(d.conectado));
+        setRedirectUri(d.redirect_uri || `${window.location.origin}/api/afiliados/mercadolivre/callback`);
+      })
+      .catch(() => {});
+
+    try {
+      const qs = new URLSearchParams(window.location.search);
+      const status = qs.get("ml_oauth");
+      const texto = qs.get("ml_msg");
+      if (status === "ok" || status === "erro") {
+        setMsg({
+          ok: status === "ok",
+          texto: texto || (status === "ok" ? "API oficial do Mercado Livre autorizada!" : "Falha na autorizacao OAuth."),
+        });
+      }
+    } catch {
+      /* ignore */
+    }
+  }, []);
+
+  async function acao(action: "salvar" | "testar" | "limpar") {
+    setOcupado(action);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/afiliados/mercadolivre/oauth", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          action,
+          client_id: clientId,
+          client_secret: clientSecret,
+        }),
+      });
+      const d = (await r.json()) as {
+        client_id?: string;
+        tem_secret?: boolean;
+        configurado?: boolean;
+        conectado?: boolean;
+        redirect_uri?: string;
+        erro?: string;
+        teste?: { ok: boolean; mensagem?: string; erro?: string };
+      };
+      if (d.client_id !== undefined) setClientId(d.client_id);
+      if (d.tem_secret !== undefined) setTemSecret(Boolean(d.tem_secret));
+      if (d.configurado !== undefined) setConfigurado(Boolean(d.configurado));
+      if (d.conectado !== undefined) setConectado(Boolean(d.conectado));
+      if (d.redirect_uri) setRedirectUri(d.redirect_uri);
+      setClientSecret("");
+
+      if (action === "limpar") {
+        setMsg({ ok: true, texto: "Credenciais da API oficial do Mercado Livre removidas." });
+      } else if (action === "salvar") {
+        setMsg({
+          ok: r.ok,
+          texto: r.ok
+            ? "Credenciais salvas! Agora clique em 'Autorizar no ML (OAuth)' para conectar."
+            : d.erro || "Falha ao salvar.",
+        });
+      } else if (d.teste) {
+        setMsg({ ok: d.teste.ok, texto: d.teste.ok ? d.teste.mensagem || "API funcionando!" : d.teste.erro || "Falha no teste." });
+      }
+    } finally {
+      setOcupado(null);
+    }
+  }
+
+  return (
+    <div className="mt-3 border-t border-linha pt-3">
+      <div className="mb-1.5 flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-xs font-bold text-tinta">
+          <KeyRound className="h-3.5 w-3.5" /> API Oficial Mercado Livre (Foto e Preco sem CAPTCHA)
+        </p>
+        <span className={`selo ${conectado ? "selo-ok" : "selo-alerta"}`}>
+          {conectado ? "conectada" : configurado ? "autorizar" : "desligada"}
+        </span>
+      </div>
+      <p className="mb-2 text-[11.5px] leading-snug text-tinta-3">
+        Crie um app gratuito em <code>developers.mercadolivre.com.br</code>, cadastre a Redirect URI abaixo e autorize via
+        OAuth2 para buscar titulo, foto e preco direto pela API oficial (com renovacao automatica de token).
+      </p>
+      {redirectUri && (
+        <div className="mb-2 flex items-center gap-1.5 rounded-[8px] border border-linha bg-fundo px-2 py-1.5">
+          <span className="truncate font-mono text-[10.5px] text-tinta-2" title={redirectUri}>
+            Redirect URI: {redirectUri}
+          </span>
+          <button
+            type="button"
+            onClick={() => {
+              navigator.clipboard?.writeText(redirectUri).catch(() => {});
+              setCopiado(true);
+              setTimeout(() => setCopiado(false), 1800);
+            }}
+            className="ml-auto inline-flex shrink-0 items-center gap-1 rounded px-1.5 py-0.5 text-[10.5px] font-semibold text-tinta hover:bg-linha/40"
+          >
+            {copiado ? <Check className="h-3 w-3 text-ok" /> : <Copy className="h-3 w-3" />}
+            <span>{copiado ? "Copiado" : "Copiar"}</span>
+          </button>
+        </div>
+      )}
+      <div className="grid gap-2 sm:grid-cols-2">
+        <input
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          placeholder="App ID (client_id)"
+          className="campo font-mono text-xs"
+        />
+        <input
+          type="password"
+          value={clientSecret}
+          onChange={(e) => setClientSecret(e.target.value)}
+          placeholder={temSecret ? "Client Secret salvo (cole novo para trocar)" : "Client Secret"}
+          className="campo font-mono text-xs"
+        />
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => acao("salvar")}
+          disabled={Boolean(ocupado)}
+          className="inline-flex h-8 items-center gap-1.5 rounded-[10px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
+        >
+          {ocupado === "salvar" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          <span>Salvar API</span>
+        </button>
+        {configurado && (
+          <a
+            href="/api/afiliados/mercadolivre/oauth?iniciar=1"
+            className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-linha bg-fundo px-3 text-xs font-semibold text-tinta hover:bg-fundo/80"
+          >
+            <ExternalLink className="h-3.5 w-3.5" />
+            <span>Autorizar no ML (OAuth)</span>
+          </a>
+        )}
+        {configurado && (
+          <button
+            type="button"
+            onClick={() => acao("testar")}
+            disabled={Boolean(ocupado)}
+            className="inline-flex h-8 items-center gap-1.5 rounded-[10px] border border-linha bg-fundo px-3 text-xs font-semibold text-tinta hover:bg-fundo/80 disabled:opacity-60"
+          >
+            {ocupado === "testar" ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Wifi className="h-3.5 w-3.5" />}
+            <span>Testar API</span>
+          </button>
+        )}
+        {(configurado || conectado) && (
+          <button
+            type="button"
+            onClick={() => acao("limpar")}
+            disabled={Boolean(ocupado)}
+            className="inline-flex h-8 items-center gap-1 rounded-[10px] border border-linha px-2.5 text-xs font-medium text-tinta-2 hover:bg-fundo"
           >
             <Trash2 className="h-3.5 w-3.5" />
             <span>Limpar</span>
