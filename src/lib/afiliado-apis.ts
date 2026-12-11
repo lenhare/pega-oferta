@@ -464,6 +464,7 @@ export async function buscarProdutoAliExpressApi(
     product_ids: productId,
     target_currency: "BRL",
     target_language: "PT",
+    country: "BR",
   };
   if (config.aliexpress_tracking_id) {
     params.tracking_id = config.aliexpress_tracking_id;

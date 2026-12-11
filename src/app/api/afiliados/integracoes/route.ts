@@ -146,8 +146,21 @@ export async function PATCH(req: Request) {
 
     const cfg = getConfigAfiliadoApis(marcaId);
     if (body.testar && cfg.aliexpress_app_key && cfg.aliexpress_app_secret && cfg.aliexpress_tracking_id) {
-      const urlTeste = (body.url_teste || "").trim() || "https://pt.aliexpress.com/item/1005006000000000.html";
-      teste = await encurtarAliExpress(urlTeste, marcaId);
+      let urlTeste = (body.url_teste || "").trim();
+      if (!urlTeste) {
+        try {
+          const recente = getDb()
+            .prepare("SELECT url_original FROM ofertas WHERE loja = 'aliexpress' ORDER BY criado_em DESC LIMIT 1")
+            .get() as { url_original?: string } | undefined;
+          if (recente?.url_original) urlTeste = recente.url_original;
+        } catch {
+          /* ignora se tabela nao existir */
+        }
+      }
+      teste = await encurtarAliExpress(urlTeste || "https://pt.aliexpress.com/", marcaId);
+      if (!teste.ok && urlTeste) {
+        teste = await encurtarAliExpress("https://pt.aliexpress.com/", marcaId);
+      }
     }
   } else if (plataforma === "awin") {
     if (body.limpar) {
