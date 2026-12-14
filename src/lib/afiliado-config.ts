@@ -10,6 +10,8 @@ import { parsearMapaAnunciantesAwin } from "./awin-utils";
 export interface ConfigAfiliadoApis {
   amazon_cookie: string;
   amazon_user_agent: string;
+  amazon_creators_client_id: string;
+  amazon_creators_client_secret: string;
   mercado_livre_cookie: string;
   mercado_livre_csrf: string;
   mercado_livre_tag: string;
@@ -34,6 +36,8 @@ export interface CookieHealthStatus {
 const CHAVES_POR_MARCA = new Set<string>([
   "amazon_cookie",
   "amazon_user_agent",
+  "amazon_creators_client_id",
+  "amazon_creators_client_secret",
   "mercado_livre_cookie",
   "mercado_livre_csrf",
   "mercado_livre_tag",
@@ -128,6 +132,12 @@ export function getConfigAfiliadoApis(marcaId?: string | null, usarFallbackGloba
   return {
     amazon_cookie: lerCfgMarca("amazon_cookie", marcaId, usarFallbackGlobal),
     amazon_user_agent: lerCfgMarca("amazon_user_agent", marcaId, usarFallbackGlobal),
+    amazon_creators_client_id:
+      lerCfgMarca("amazon_creators_client_id", marcaId, usarFallbackGlobal) ||
+      (usarFallbackGlobal ? (process.env.AMAZON_CREATORS_CLIENT_ID || "").trim() : ""),
+    amazon_creators_client_secret:
+      lerCfgMarca("amazon_creators_client_secret", marcaId, usarFallbackGlobal) ||
+      (usarFallbackGlobal ? (process.env.AMAZON_CREATORS_CLIENT_SECRET || "").trim() : ""),
     mercado_livre_cookie: lerCfgMarca("mercado_livre_cookie", marcaId, usarFallbackGlobal),
     mercado_livre_csrf: lerCfgMarca("mercado_livre_csrf", marcaId, usarFallbackGlobal),
     mercado_livre_tag: lerCfgMarca("mercado_livre_tag", marcaId, usarFallbackGlobal),
@@ -149,6 +159,8 @@ export function salvarConfigAfiliadoApis(updates: Partial<ConfigAfiliadoApis>, m
   const mapa: Array<[keyof ConfigAfiliadoApis, string]> = [
     ["amazon_cookie", "amazon_cookie"],
     ["amazon_user_agent", "amazon_user_agent"],
+    ["amazon_creators_client_id", "amazon_creators_client_id"],
+    ["amazon_creators_client_secret", "amazon_creators_client_secret"],
     ["mercado_livre_cookie", "mercado_livre_cookie"],
     ["mercado_livre_csrf", "mercado_livre_csrf"],
     ["mercado_livre_tag", "mercado_livre_tag"],
@@ -174,6 +186,11 @@ export function salvarConfigAfiliadoApis(updates: Partial<ConfigAfiliadoApis>, m
 
 export function amazonCookieAtivo(marcaId?: string | null): boolean {
   return Boolean(lerCfgMarca("amazon_cookie", marcaId, true));
+}
+
+export function amazonCreatorsApiAtiva(marcaId?: string | null): boolean {
+  const cfg = getConfigAfiliadoApis(marcaId, true);
+  return Boolean(cfg.amazon_creators_client_id && cfg.amazon_creators_client_secret);
 }
 
 export function mercadoLivreCookieAtivo(marcaId?: string | null): boolean {
@@ -243,6 +260,11 @@ export function statusIntegracoesAfiliados(marcaId?: string | null) {
       proprio: Boolean(cfgPropria.amazon_cookie),
       user_agent: cfg.amazon_user_agent,
       status: cookieStatus.amazon,
+      creators_api: {
+        configurado: Boolean(cfg.amazon_creators_client_id && cfg.amazon_creators_client_secret),
+        proprio: Boolean(cfgPropria.amazon_creators_client_id && cfgPropria.amazon_creators_client_secret),
+        client_id: cfg.amazon_creators_client_id,
+      },
     },
     mercadolivre: {
       configurado: Boolean(cfg.mercado_livre_cookie),

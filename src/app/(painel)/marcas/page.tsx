@@ -6,6 +6,7 @@ import { ShopeeApiCard } from "@/components/shopee-api-card";
 import {
   AliExpressApiCard,
   AmazonCookieCard,
+  AmazonCreatorsApiCard,
   AwinApiCard,
   MercadoLivreCookieCard,
   PlaywrightCard,
@@ -771,6 +772,7 @@ export default function MarcasPage() {
                   className="campo font-mono"
                 />
                 <AmazonCookieCard marcaId={selecionada.id} amazonTag={selecionada.amazon_tag} />
+                <AmazonCreatorsApiCard marcaId={selecionada.id} amazonTag={selecionada.amazon_tag} />
               </div>
             )}
             {(lojaFocada === "todas" || lojaFocada === "mercadolivre") && (

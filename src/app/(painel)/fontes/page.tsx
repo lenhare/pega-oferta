@@ -80,6 +80,14 @@ function ehUrlAwin(url: string): boolean {
   return /api\.awin\.com\/publisher\//i.test((url || "").trim());
 }
 
+function ehUrlShopeeApi(url: string): boolean {
+  return /open-api\.affiliate\.shopee\.com\.br\/graphql/i.test((url || "").trim());
+}
+
+function ehUrlAmazonCreators(url: string): boolean {
+  return /creatorsapi\.amazon\/catalog\//i.test((url || "").trim());
+}
+
 const URLS_CATALOGO = new Set(FONTES_GRATUITAS_BR.map((f) => normalizarUrl(f.url)));
 import {
   AlertTriangle,
@@ -257,13 +265,20 @@ export default function FontesPage() {
   const [awinToken, setAwinToken] = useState("");
   const [awinConectada, setAwinConectada] = useState(false);
   const [salvandoAwin, setSalvandoAwin] = useState(false);
+  const [shopeeApiConectada, setShopeeApiConectada] = useState(false);
+  const [amazonCreatorsConectada, setAmazonCreatorsConectada] = useState(false);
 
   // Novo feed RSS
   const [rssNome, setRssNome] = useState("");
   const [rssUrl, setRssUrl] = useState("");
 
   const fonteAwin = fontes.find((f) => ehUrlAwin(f.url));
-  const awinAtiva = awinConectada && (!fonteAwin || fonteAwin.ativa === 1);
+  const awinAtiva = awinConectada && Boolean(fonteAwin && fonteAwin.ativa === 1);
+  const fonteShopeeApi = fontes.find((f) => ehUrlShopeeApi(f.url));
+  const shopeeApiAtiva = shopeeApiConectada && Boolean(fonteShopeeApi && fonteShopeeApi.ativa === 1);
+  const fonteAmazonCreators = fontes.find((f) => ehUrlAmazonCreators(f.url));
+  const amazonCreatorsAtiva =
+    amazonCreatorsConectada && Boolean(fonteAmazonCreators && fonteAmazonCreators.ativa === 1);
 
   const APIS_OFICIAIS = [
     {
@@ -271,80 +286,111 @@ export default function FontesPage() {
       nome: "Awin Promotions API",
       logo: "/logos/magalu.png",
       lojas: "Magalu, KaBuM, Nike, Netshoes, Casas Bahia",
-      status: awinConectada ? (awinAtiva ? "Conectada" : "Desativada") : "Configura aqui",
+      status: awinAtiva ? "Coletando ✓" : awinConectada ? "Pronta p/ ativar" : "Configura aqui",
       conectada: awinAtiva,
       endpoint: "https://api.awin.com/publisher/{publisherId}/promotions",
       docUrl: "https://wiki.awin.com/index.php/API_get_promotions",
       docLabel: "Documentação Awin API",
       descricao:
-        "Puxa cupons e promoções oficiais direto da Awin com OAuth2 Bearer Token. Salva direto no painel sem editar .env.",
+        "Puxa ofertas e cupons oficiais direto da Awin (programas aprovados) com OAuth2 Bearer Token.",
       acao: "awin" as const,
+      fonteExistente: fonteAwin,
+      fonteNome: "Awin · Promoções & Cupons Oficiais",
+      fonteUrl: awinPublisherId ? `https://api.awin.com/publisher/${awinPublisherId}/promotions` : "",
+      credencialOk: awinConectada,
     },
     {
       id: "shopee",
       nome: "Shopee Affiliate Open API",
       logo: "/logos/shopee.svg",
       lojas: "Shopee Brasil (Ofertas + Comissões Extra)",
-      status: "Documentação oficial",
-      conectada: false,
+      status: shopeeApiAtiva
+        ? "Coletando ✓"
+        : shopeeApiConectada
+          ? "Pronta p/ ativar"
+          : "Configurar em Marcas",
+      conectada: shopeeApiAtiva,
       endpoint: "https://open-api.affiliate.shopee.com.br/graphql",
       docUrl: "https://affiliate.shopee.com.br/",
       docLabel: "Portal Shopee Open API",
       descricao:
-        "GraphQL oficial (productOfferV2 e shopeeOfferV2) com AppID e Secret. Libere em Shopee Afiliados → Open API.",
-      acao: "link" as const,
+        "GraphQL oficial (productOfferV2) com AppID e Secret. Coleta ofertas com link curto s.shopee.com.br.",
+      acao: "coletor" as const,
+      fonteExistente: fonteShopeeApi,
+      fonteNome: "Shopee · Affiliate Open API",
+      fonteUrl: "https://open-api.affiliate.shopee.com.br/graphql",
+      credencialOk: shopeeApiConectada,
     },
     {
       id: "amazon",
-      nome: "Amazon PA-API 5.0 (Associados)",
+      nome: "Amazon Creators API (Associados)",
       logo: "/logos/amazon.svg",
       lojas: "Amazon Brasil (Preços, Ofertas e ASINs)",
-      status: "Documentação oficial",
-      conectada: false,
-      endpoint: "https://webservices.amazon.com.br/paapi5/searchitems",
-      docUrl: "https://webservices.amazon.com/paapi5/documentation/",
-      docLabel: "Documentação PA-API 5.0",
+      status: amazonCreatorsAtiva
+        ? "Coletando ✓"
+        : amazonCreatorsConectada
+          ? "Pronta p/ ativar"
+          : "Configurar em Marcas",
+      conectada: amazonCreatorsAtiva,
+      endpoint: "https://creatorsapi.amazon/catalog/v1/getItems",
+      docUrl: "https://associados.amazon.com.br/creatorsapi/docs/en-us/get-started/using-curl",
+      docLabel: "Documentação Creators API",
       descricao:
-        "API oficial da Amazon para buscar ofertas, preços em tempo real e imagens após completar 3 vendas qualificadas.",
-      acao: "link" as const,
+        "Sucessora oficial da PA-API 5.0 com OAuth 2.0 (LwA, scope creatorsapi::default) e Catalog API (offersV2.listings.price).",
+      acao: "coletor" as const,
+      fonteExistente: fonteAmazonCreators,
+      fonteNome: "Amazon · Creators API (Ofertas)",
+      fonteUrl: "https://creatorsapi.amazon/catalog/v1/searchItems?q=oferta",
+      credencialOk: amazonCreatorsConectada,
     },
     {
       id: "mercadolivre",
       nome: "Mercado Livre Afiliados & API",
       logo: "/logos/mercadolivre-oficial.png",
-      lojas: "Mercado Livre Brasil (Busca & Catálogo)",
-      status: "Documentação oficial",
+      lojas: "Mercado Livre Brasil (Metadados & Catálogo)",
+      status: "Metadados / Docs",
       conectada: false,
-      endpoint: "https://api.mercadolibre.com/sites/MLB/search",
+      endpoint: "https://api.mercadolibre.com/items/{itemId}",
       docUrl: "https://developers.mercadolivre.com.br/pt_br/api-docs-pt-br",
       docLabel: "Docs Mercado Livre Developers",
       descricao:
-        "Consulte catálogo e ofertas do MLB combinando com sua tag matt_tool da Central de Afiliados do Mercado Livre.",
+        "Enriquece título, preço e foto de links do MLB com OAuth2 (a busca pública /search retorna 403 para apps padrão).",
       acao: "link" as const,
+      fonteExistente: undefined,
+      fonteNome: "",
+      fonteUrl: "",
+      credencialOk: false,
     },
     {
       id: "lomadee",
       nome: "Lomadee / Rakuten Advertising",
       logo: "/logos/aliexpress.svg",
       lojas: "Centauro, Nike, Casas Bahia, AliExpress",
-      status: "Documentação oficial",
+      status: "Referência / Docs",
       conectada: false,
       endpoint: "https://api.lomadee.com/v3/{appToken}/offer/_all",
       docUrl: "https://developer.lomadee.com/",
       docLabel: "Docs Lomadee API",
       descricao:
-        "Redes de afiliados consolidadas no Brasil com endpoints oficiais de ofertas e cupons prontos para integração.",
+        "Referência de documentação para redes de afiliados externas (coleta nativa ainda não habilitada).",
       acao: "link" as const,
+      fonteExistente: undefined,
+      fonteNome: "",
+      fonteUrl: "",
+      credencialOk: false,
     },
   ];
 
   const carregar = useCallback(async () => {
-    const [resF, resWa, resTg, resCfg, resTermos] = await Promise.all([
+    const [resF, resWa, resTg, resCfg, resTermos, resIntegracoes, resShopee, resMarcas] = await Promise.all([
       fetch("/api/fontes"),
       fetch("/api/whatsapp/baileys").catch(() => null),
       fetch("/api/telegram/espelho").catch(() => null),
       fetch("/api/config").catch(() => null),
       fetch("/api/termos").catch(() => null),
+      fetch("/api/afiliados/integracoes").catch(() => null),
+      fetch("/api/afiliados/shopee").catch(() => null),
+      fetch("/api/marcas").catch(() => null),
     ]);
     if (resTermos && resTermos.ok) {
       const dt = (await resTermos.json()) as { fontes_terceiros?: boolean };
@@ -352,6 +398,38 @@ export default function FontesPage() {
     }
     const df = (await resF.json()) as { fontes: Fonte[] };
     setFontes(df.fontes || []);
+
+    let marcaPrincipalId: string | undefined;
+    if (resMarcas && resMarcas.ok) {
+      const dm = (await resMarcas.json()) as { marcas?: Array<{ id: string; awin_id?: string }> };
+      const primeira = dm.marcas?.[0];
+      marcaPrincipalId = primeira?.id;
+      if (primeira?.awin_id) {
+        setAwinPublisherId((prev) => prev || primeira.awin_id || "");
+      }
+    }
+
+    const resIntMarca =
+      marcaPrincipalId
+        ? await fetch(`/api/afiliados/integracoes?marca_id=${encodeURIComponent(marcaPrincipalId)}`).catch(() => null)
+        : resIntegracoes;
+    if (resIntMarca && resIntMarca.ok) {
+      const di = (await resIntMarca.json()) as {
+        awin?: { configurado?: boolean };
+        amazon?: { creators_api?: { configurado?: boolean } };
+      };
+      if (di.awin?.configurado) setAwinConectada(true);
+      setAmazonCreatorsConectada(Boolean(di.amazon?.creators_api?.configurado));
+    }
+
+    const resShpMarca =
+      marcaPrincipalId
+        ? await fetch(`/api/afiliados/shopee?marca_id=${encodeURIComponent(marcaPrincipalId)}`).catch(() => null)
+        : resShopee;
+    if (resShpMarca && resShpMarca.ok) {
+      const ds = (await resShpMarca.json()) as { configurado?: boolean };
+      setShopeeApiConectada(Boolean(ds.configurado));
+    }
 
     if (resWa && resWa.ok) {
       const dw = (await resWa.json()) as {
@@ -1485,6 +1563,16 @@ export default function FontesPage() {
                   </a>
                   {api.acao === "awin" ? (
                     <div className="flex items-center gap-3">
+                      {awinConectada && !fonteAwin && awinPublisherId && (
+                        <button
+                          type="button"
+                          disabled={alternandoFonte === normalizarUrl(api.fonteUrl)}
+                          onClick={() => ativarFonteCatalogo(api.fonteNome, api.fonteUrl)}
+                          className="text-xs font-semibold text-ok hover:underline disabled:opacity-50"
+                        >
+                          {alternandoFonte === normalizarUrl(api.fonteUrl) ? "Ativando..." : "Ativar coleta"}
+                        </button>
+                      )}
                       {awinConectada && fonteAwin && (
                         <button
                           type="button"
@@ -1524,6 +1612,41 @@ export default function FontesPage() {
                         <span>{awinConectada ? "Editar chave" : "Conectar chave"}</span>
                       </button>
                     </div>
+                  ) : api.acao === "coletor" ? (
+                    api.credencialOk ? (
+                      api.fonteExistente && api.fonteExistente.ativa === 1 ? (
+                        <button
+                          type="button"
+                          disabled={alternandoFonte === api.fonteExistente.id}
+                          onClick={() =>
+                            alternarFonte(api.fonteExistente!.id, false, api.nome)
+                          }
+                          className="text-xs font-semibold text-tinta-2 hover:text-erro hover:underline disabled:opacity-50"
+                        >
+                          {alternandoFonte === api.fonteExistente.id ? "Salvando..." : "Desativar coleta"}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          disabled={alternandoFonte === normalizarUrl(api.fonteUrl)}
+                          onClick={() => ativarFonteCatalogo(api.fonteNome, api.fonteUrl)}
+                          className="text-xs font-semibold text-fogo hover:underline disabled:opacity-50"
+                        >
+                          {alternandoFonte === normalizarUrl(api.fonteUrl)
+                            ? "Ativando..."
+                            : api.fonteExistente
+                              ? "Reativar coleta"
+                              : "Ativar coleta"}
+                        </button>
+                      )
+                    ) : (
+                      <Link
+                        href="/marcas"
+                        className="text-xs font-semibold text-fogo hover:underline"
+                      >
+                        Configurar API
+                      </Link>
+                    )
                   ) : (
                     <Link
                       href="/marcas"

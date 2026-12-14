@@ -12,6 +12,11 @@ import {
   encurtarMercadoLivre,
   limparCachesAfiliadoApis,
 } from "@/lib/afiliado-apis";
+import {
+  buscarItensAmazonCreators,
+  extrairAsinAmazon,
+  limparCacheAmazonCreators,
+} from "@/lib/amazon-creators-api";
 import { lerTagMercadoLivre, tagValida } from "@/lib/afiliado";
 import { parsearMapaAnunciantesAwin, validarMapaAnunciantesAwin } from "@/lib/awin-utils";
 import { getDb } from "@/lib/db";
@@ -29,11 +34,13 @@ export async function PATCH(req: Request) {
 
   const body = (await req.json().catch(() => ({}))) as {
     marca_id?: string;
-    plataforma?: "amazon" | "mercadolivre" | "aliexpress" | "awin" | "playwright";
+    plataforma?: "amazon" | "amazon_creators" | "mercadolivre" | "aliexpress" | "awin" | "playwright";
     cookie?: string;
     csrf?: string;
     tag?: string;
     user_agent?: string;
+    client_id?: string;
+    client_secret?: string;
     app_key?: string;
     app_secret?: string;
     tracking_id?: string;
@@ -73,6 +80,51 @@ export async function PATCH(req: Request) {
       const urlTeste =
         (body.url_teste || "").trim() || `https://www.amazon.com.br/dp/B09B8VGCR8?tag=${encodeURIComponent(tagTeste)}`;
       teste = await encurtarAmazonSiteStripe(urlTeste, marcaId);
+    }
+  } else if (plataforma === "amazon_creators") {
+    if (body.limpar) {
+      salvarConfigAfiliadoApis(
+        { amazon_creators_client_id: "", amazon_creators_client_secret: "" },
+        marcaId
+      );
+    } else {
+      const updates: Parameters<typeof salvarConfigAfiliadoApis>[0] = {};
+      if (body.client_id !== undefined) updates.amazon_creators_client_id = body.client_id.trim();
+      if (body.client_secret !== undefined && body.client_secret.trim()) {
+        updates.amazon_creators_client_secret = body.client_secret.trim();
+      }
+      if (body.client_id !== undefined && !body.client_id.trim()) {
+        updates.amazon_creators_client_secret = "";
+      }
+      salvarConfigAfiliadoApis(updates, marcaId);
+    }
+    limparCacheAmazonCreators();
+
+    const cfg = getConfigAfiliadoApis(marcaId);
+    if (body.testar && cfg.amazon_creators_client_id && cfg.amazon_creators_client_secret) {
+      let asinTeste = extrairAsinAmazon(body.url_teste || "") || "";
+      if (!asinTeste) {
+        try {
+          const recente = getDb()
+            .prepare("SELECT url_original FROM ofertas WHERE loja = 'amazon' ORDER BY criado_em DESC LIMIT 1")
+            .get() as { url_original?: string } | undefined;
+          if (recente?.url_original) asinTeste = extrairAsinAmazon(recente.url_original) || "";
+        } catch {
+          /* ignora se tabela nao existir */
+        }
+      }
+      const r = await buscarItensAmazonCreators([asinTeste || "B09B8VGCR8"], marcaId, {
+        partnerTag: (body.tag || "").trim() || undefined,
+      });
+      if (r.ok && r.itens[0]) {
+        const it = r.itens[0];
+        const precoFmt = it.precoAtual > 0 ? ` — R$ ${it.precoAtual.toFixed(2).replace(".", ",")}` : "";
+        teste = { ok: true, link: `${it.titulo.slice(0, 60)}${precoFmt}` };
+      } else if (r.ok) {
+        teste = { ok: true, link: "Autenticacao OAuth2 (LwA) validada na Amazon Creators API." };
+      } else {
+        teste = { ok: false, erro: r.erro };
+      }
     }
   } else if (plataforma === "mercadolivre") {
     if (body.limpar) {

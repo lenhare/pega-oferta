@@ -10,6 +10,11 @@ interface IntegracoesStatus {
     proprio?: boolean;
     user_agent: string;
     status: { valid: boolean; error: string | null; lastChecked: number; lastRefreshed?: number };
+    creators_api?: {
+      configurado: boolean;
+      proprio?: boolean;
+      client_id: string;
+    };
   };
   mercadolivre: {
     configurado: boolean;
@@ -169,6 +174,124 @@ export function AmazonCookieCard({ marcaId, amazonTag }: { marcaId?: string; ama
             type="button"
             onClick={() => salvar(true)}
             disabled={salvando || sincronizando}
+            className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-linha px-2.5 text-xs font-medium text-tinta-2 hover:bg-fundo"
+          >
+            <Trash2 className="h-3.5 w-3.5" />
+            <span>Limpar</span>
+          </button>
+        )}
+      </div>
+      {msg && (
+        <p className={`mt-2 break-all text-[11.5px] font-semibold ${msg.ok ? "text-ok" : "text-erro"}`}>{msg.texto}</p>
+      )}
+    </div>
+  );
+}
+
+/** Amazon Creators API (OAuth2 LwA — sucessora da PA-API 5.0): busca precos, fotos e ofertas oficiais */
+export function AmazonCreatorsApiCard({ marcaId, amazonTag }: { marcaId?: string; amazonTag?: string }) {
+  const [clientId, setClientId] = useState("");
+  const [clientSecret, setClientSecret] = useState("");
+  const [configurado, setConfigurado] = useState(false);
+  const [salvando, setSalvando] = useState(false);
+  const [msg, setMsg] = useState<{ ok: boolean; texto: string } | null>(null);
+
+  useEffect(() => {
+    setMsg(null);
+    setClientSecret("");
+    const qs = marcaId ? `?marca_id=${encodeURIComponent(marcaId)}` : "";
+    fetch(`/api/afiliados/integracoes${qs}`)
+      .then((r) => r.json())
+      .then((d: IntegracoesStatus) => {
+        if (d.amazon?.creators_api) {
+          setConfigurado(Boolean(d.amazon.creators_api.configurado));
+          setClientId(d.amazon.creators_api.client_id || "");
+        }
+      })
+      .catch(() => {});
+  }, [marcaId]);
+
+  async function salvar(limpar = false) {
+    setSalvando(true);
+    setMsg(null);
+    try {
+      const r = await fetch("/api/afiliados/integracoes", {
+        method: "PATCH",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          marca_id: marcaId,
+          plataforma: "amazon_creators",
+          client_id: limpar ? "" : clientId,
+          client_secret: limpar ? "" : clientSecret,
+          tag: amazonTag || "",
+          limpar,
+          testar: !limpar,
+        }),
+      });
+      const d = (await r.json()) as IntegracoesStatus & {
+        teste?: { ok: boolean; link?: string; erro?: string } | null;
+      };
+      setConfigurado(Boolean(d.amazon?.creators_api?.configurado));
+      setClientSecret("");
+      if (limpar) {
+        setClientId("");
+        setMsg({ ok: true, texto: "Credenciais da Amazon Creators API removidas desta marca." });
+      } else if (d.teste?.ok) {
+        setMsg({ ok: true, texto: `Creators API conectada! Teste: ${d.teste.link}` });
+      } else if (d.teste) {
+        setMsg({ ok: false, texto: `Salvo, mas a Creators API retornou: ${d.teste.erro}` });
+      } else {
+        setMsg({ ok: true, texto: "Credenciais da Amazon Creators API salvas." });
+      }
+    } finally {
+      setSalvando(false);
+    }
+  }
+
+  return (
+    <div className="mt-3 rounded-[12px] border border-linha bg-fundo/70 p-3">
+      <div className="mb-2 flex items-center justify-between gap-2">
+        <p className="flex items-center gap-1.5 text-xs font-bold text-tinta">
+          <KeyRound className="h-3.5 w-3.5" /> Amazon Creators API (OAuth2 · sucessora da PA-API 5.0)
+        </p>
+        <span className={`selo ${configurado ? "selo-ok" : "selo-alerta"}`}>
+          {configurado ? "ativa" : "opcional"}
+        </span>
+      </div>
+      <p className="mb-2.5 text-[11.5px] leading-snug text-tinta-3">
+        Autenticação OAuth 2.0 (LwA, scope <code>creatorsapi::default</code>) para consultar preços, imagens e ofertas
+        via <code>catalog/v1/getItems</code> e <code>searchItems</code>. Gere em Associados Amazon &rarr; Creators API.
+      </p>
+      <div className="grid gap-2 sm:grid-cols-2">
+        <input
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          placeholder="Client ID (LwA / Creators API)"
+          className="campo font-mono text-xs"
+        />
+        <input
+          type="password"
+          value={clientSecret}
+          onChange={(e) => setClientSecret(e.target.value)}
+          placeholder={configurado ? "Client Secret salvo (deixe vazio p/ manter)" : "Client Secret"}
+          className="campo font-mono text-xs"
+        />
+      </div>
+      <div className="mt-2 flex flex-wrap gap-2">
+        <button
+          type="button"
+          onClick={() => salvar(false)}
+          disabled={salvando}
+          className="inline-flex h-9 items-center gap-1.5 rounded-[10px] bg-acao px-3 text-xs font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-60"
+        >
+          {salvando ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : <Check className="h-3.5 w-3.5" />}
+          <span>{salvando ? "Testando..." : "Salvar e testar"}</span>
+        </button>
+        {configurado && (
+          <button
+            type="button"
+            onClick={() => salvar(true)}
+            disabled={salvando}
             className="inline-flex h-9 items-center gap-1 rounded-[10px] border border-linha px-2.5 text-xs font-medium text-tinta-2 hover:bg-fundo"
           >
             <Trash2 className="h-3.5 w-3.5" />

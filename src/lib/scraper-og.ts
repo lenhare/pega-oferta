@@ -5,6 +5,7 @@ import { detectarLoja, type LojaDetectada } from "./afiliado";
 import { getConfigAfiliadoApis } from "./afiliado-config";
 import { DEFAULT_USER_AGENT, getPlatformHeaders } from "./browser-headers";
 import { buscarProdutoAliExpressApi, encurtarMercadoLivre, unwrapMLDeviceConfigUrl } from "./afiliado-apis";
+import { buscarMetadadosAmazonCreators } from "./amazon-creators-api";
 import { buscarMetadadosMercadoLivreApi } from "./mercadolivre-api";
 import { consultaShopee, credenciaisShopee } from "./shopee-api";
 import {
@@ -337,6 +338,17 @@ export async function extrairMetadadosUrl(
     }
   }
 
+  // 1d. Amazon: Creators API (sucessora da PA-API 5.0) via OAuth2 LwA + Catalog getItems
+  if (loja === "amazon") {
+    const amzMeta = await buscarMetadadosAmazonCreators(alvo, marcaId);
+    if (amzMeta && (amzMeta.imagemUrl || amzMeta.tituloPagina || amzMeta.precoAtual > 0)) {
+      meta = mesclarMetadados(meta, amzMeta);
+      if (meta.imagemUrl && meta.tituloPagina && meta.precoAtual > 0) {
+        return meta;
+      }
+    }
+  }
+
   // 2. Fetch HTTP com headers completos de navegador (+ cookies configurados quando aplicavel)
   const config = getConfigAfiliadoApis(marcaId);
   const platform: "amazon" | "mercadolivre" | "geral" =
@@ -398,9 +410,9 @@ export function registrarCupomAutomatico(
   codigo: string,
   loja: string,
   tituloOferta: string
-) {
+): boolean {
   const limpo = codigo.trim().toUpperCase();
-  if (!limpo || limpo.length < 4) return;
+  if (!limpo || limpo.length < 4) return false;
   const db = getDbV3();
 
   const existe = db
@@ -411,7 +423,7 @@ export function registrarCupomAutomatico(
     db.prepare("UPDATE cupons SET status = 'ativo', reportes_expirado = 0 WHERE id = ?").run(
       existe.id
     );
-    return;
+    return false;
   }
 
   db.prepare(`
@@ -424,4 +436,5 @@ export function registrarCupomAutomatico(
     tituloOferta.slice(0, 120),
     new Date().toISOString()
   );
+  return true;
 }
