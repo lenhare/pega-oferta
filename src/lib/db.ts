@@ -31,6 +31,8 @@ export interface Fonte {
   ativa: number;
   intervalo_min: number;
   ultima_coleta: string | null;
+  ultima_tentativa?: string | null;
+  ultimo_erro?: string;
   total_coletadas: number;
   criado_em: string;
 }
@@ -169,6 +171,8 @@ export function getDb(): DatabaseSync {
       ativa INTEGER NOT NULL DEFAULT 1,
       intervalo_min INTEGER NOT NULL DEFAULT 15,
       ultima_coleta TEXT,
+      ultima_tentativa TEXT,
+      ultimo_erro TEXT NOT NULL DEFAULT '',
       total_coletadas INTEGER NOT NULL DEFAULT 0,
       criado_em TEXT NOT NULL
     );
@@ -229,6 +233,17 @@ export function getDb(): DatabaseSync {
       valor TEXT NOT NULL
     );
   `);
+
+  for (const sql of [
+    "ALTER TABLE fontes ADD COLUMN ultima_tentativa TEXT",
+    "ALTER TABLE fontes ADD COLUMN ultimo_erro TEXT NOT NULL DEFAULT ''",
+  ]) {
+    try {
+      db.exec(sql);
+    } catch {
+      /* coluna ja existe */
+    }
+  }
 
   seedInitialData(db);
   limparDemosEDuplicadas(db);

@@ -60,11 +60,36 @@ function statusKey(platform: "amazon" | "mercadolivre", marcaId?: string | null)
   return `${escopo}:${platform}`;
 }
 
+function lerStatusPersistido(k: string): CookieHealthStatus | null {
+  try {
+    const raw = lerCfg(`cookie_status:${k}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CookieHealthStatus>;
+    if (typeof parsed.valid !== "boolean") return null;
+    return {
+      valid: parsed.valid,
+      error: typeof parsed.error === "string" ? parsed.error : null,
+      lastChecked: Number(parsed.lastChecked) || 0,
+      lastRefreshed: typeof parsed.lastRefreshed === "number" ? parsed.lastRefreshed : undefined,
+    };
+  } catch {
+    return null;
+  }
+}
+
 export function getCookieStatus(marcaId?: string | null): Record<"amazon" | "mercadolivre", CookieHealthStatus> {
   if (!g.__pegaCookieStatusMap) g.__pegaCookieStatusMap = {};
   const map = g.__pegaCookieStatusMap;
   const kAmz = statusKey("amazon", marcaId);
   const kMl = statusKey("mercadolivre", marcaId);
+  if (!map[kAmz]) {
+    const salvo = lerStatusPersistido(kAmz);
+    if (salvo) map[kAmz] = salvo;
+  }
+  if (!map[kMl]) {
+    const salvo = lerStatusPersistido(kMl);
+    if (salvo) map[kMl] = salvo;
+  }
   return {
     amazon: map[kAmz] || { valid: true, error: null, lastChecked: 0 },
     mercadolivre: map[kMl] || { valid: true, error: null, lastChecked: 0 },
@@ -80,13 +105,55 @@ export function markCookieStatus(
 ) {
   if (!g.__pegaCookieStatusMap) g.__pegaCookieStatusMap = {};
   const k = statusKey(platform, marcaId);
-  const prev = g.__pegaCookieStatusMap[k];
-  g.__pegaCookieStatusMap[k] = {
+  const prev = g.__pegaCookieStatusMap[k] || lerStatusPersistido(k);
+  const novo: CookieHealthStatus = {
     valid,
     error,
     lastChecked: Date.now(),
     lastRefreshed: refreshed ? Date.now() : prev?.lastRefreshed,
   };
+  g.__pegaCookieStatusMap[k] = novo;
+  try {
+    gravarCfg(`cookie_status:${k}`, JSON.stringify(novo));
+  } catch {
+    /* ignora se DB indisponivel */
+  }
+}
+
+export interface AlertaIntegracao {
+  plataforma: "amazon" | "mercadolivre";
+  marcaNome: string;
+  erro: string;
+}
+
+/**
+ * Retorna alertas de cookies/sessoes expirados (persistidos no SQLite) para exibir no topo do painel.
+ */
+export function listarAlertasIntegracoes(): AlertaIntegracao[] {
+  const alertas: AlertaIntegracao[] = [];
+  const marcas = listarIdsMarcas();
+  const escopos: Array<{ id: string | null; nome: string }> =
+    marcas.length > 0 ? marcas.map((m) => ({ id: m.id, nome: m.nome })) : [{ id: null, nome: "Principal" }];
+
+  for (const escopo of escopos) {
+    const cfg = getConfigAfiliadoApis(escopo.id, true);
+    const st = getCookieStatus(escopo.id);
+    if (cfg.amazon_cookie && st.amazon.valid === false) {
+      alertas.push({
+        plataforma: "amazon",
+        marcaNome: escopo.nome,
+        erro: st.amazon.error || "Cookie do Amazon SiteStripe expirado.",
+      });
+    }
+    if (cfg.mercado_livre_cookie && st.mercadolivre.valid === false) {
+      alertas.push({
+        plataforma: "mercadolivre",
+        marcaNome: escopo.nome,
+        erro: st.mercadolivre.error || "Cookie do Mercado Livre Link Builder expirado.",
+      });
+    }
+  }
+  return alertas;
 }
 
 export function chaveMarca(chave: string, marcaId?: string | null): string {

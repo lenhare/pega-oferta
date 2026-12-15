@@ -5,6 +5,11 @@ import {
   salvarConfigAfiliadoApis,
   type ConfigAfiliadoApis,
 } from "./afiliado-config";
+import {
+  normalizarProdutosAliExpressPayload,
+  type AliExpressHotProductRaw,
+  type AliExpressOfertaNormalizada,
+} from "./coletor-parsers";
 import { getPlatformHeaders } from "./browser-headers";
 import { buscarAdvertiserIdAwin, parsearMapaAnunciantesAwin } from "./awin-utils";
 import { normalizeMercadoLivreUrl, unwrapMLDeviceConfigUrl } from "./cookie-utils";
@@ -529,6 +534,110 @@ export async function buscarProdutoAliExpressApi(
   } catch (e) {
     console.warn("[AliExpress API] Falha em productdetail.get:", e instanceof Error ? e.message : e);
     return null;
+  }
+}
+
+/**
+ * Busca produtos quentes/em promocao direto na API oficial AliExpress Affiliate
+ * (`aliexpress.affiliate.hotproduct.query`) com precos em BRL e links de afiliado prontos.
+ */
+export async function buscarProdutosQuentesAliExpressApi(
+  marcaId?: string | null,
+  opcoes?: { keywords?: string; pageNo?: number; pageSize?: number; minDiscount?: number; minCommission?: number }
+): Promise<{ ok: true; itens: AliExpressOfertaNormalizada[] } | { ok: false; erro: string }> {
+  const config = getConfigAfiliadoApis(marcaId, true);
+  const appKey = config.aliexpress_app_key;
+  const appSecret = config.aliexpress_app_secret;
+  const trackingId = config.aliexpress_tracking_id;
+  if (!appKey || !appSecret || !trackingId) {
+    return { ok: false, erro: "App Key, App Secret e Tracking ID do AliExpress nao configurados." };
+  }
+
+  const keywordsEfetivo = (opcoes?.keywords || "").trim() || "oferta";
+  const timestamp = new Date().toISOString().replace(/T/, " ").replace(/\..+/, "");
+  const params: Record<string, string> = {
+    method: "aliexpress.affiliate.product.query",
+    app_key: appKey,
+    timestamp,
+    format: "json",
+    v: "2.0",
+    sign_method: "md5",
+    tracking_id: trackingId,
+    target_currency: "BRL",
+    target_language: "PT",
+    ship_to_country: "BR",
+    sort: "LAST_VOLUME_DESC",
+    keywords: keywordsEfetivo,
+    page_no: String(Math.max(1, opcoes?.pageNo || 1)),
+    page_size: String(Math.min(50, Math.max(1, opcoes?.pageSize || 20))),
+  };
+
+  const sortedKeys = Object.keys(params).sort();
+  let queryStr = "";
+  for (const k of sortedKeys) queryStr += k + params[k];
+  const sign = crypto
+    .createHash("md5")
+    .update(appSecret + queryStr + appSecret)
+    .digest("hex")
+    .toUpperCase();
+
+  try {
+    const searchParams = new URLSearchParams({ ...params, sign });
+    const response = await fetch(`https://api-sg.aliexpress.com/sync?${searchParams.toString()}`, {
+      method: "GET",
+      signal: AbortSignal.timeout(12_000),
+    });
+    if (!response.ok) {
+      return { ok: false, erro: `AliExpress Hot Products retornou HTTP ${response.status}.` };
+    }
+
+    const data = (await response.json()) as {
+      aliexpress_affiliate_product_query_response?: {
+        resp_result?: {
+          resp_msg?: string;
+          resp_code?: number;
+          result?: {
+            products?: {
+              product?: AliExpressHotProductRaw[];
+            };
+          };
+        };
+      };
+      aliexpress_affiliate_hotproduct_query_response?: {
+        resp_result?: {
+          resp_msg?: string;
+          resp_code?: number;
+          result?: {
+            products?: {
+              product?: AliExpressHotProductRaw[];
+            };
+          };
+        };
+      };
+      error_response?: { msg?: string; sub_msg?: string };
+    };
+
+    if (data.error_response) {
+      return {
+        ok: false,
+        erro: data.error_response.sub_msg || data.error_response.msg || "Erro na AliExpress API.",
+      };
+    }
+
+    const rawProducts =
+      data.aliexpress_affiliate_product_query_response?.resp_result?.result?.products?.product ||
+      data.aliexpress_affiliate_hotproduct_query_response?.resp_result?.result?.products?.product ||
+      [];
+    const itens = normalizarProdutosAliExpressPayload(rawProducts, {
+      minDiscount: opcoes?.minDiscount,
+      minCommission: opcoes?.minCommission,
+    });
+    return { ok: true, itens };
+  } catch (e) {
+    return {
+      ok: false,
+      erro: e instanceof Error ? e.message : "Falha ao consultar AliExpress Hot Products.",
+    };
   }
 }
 

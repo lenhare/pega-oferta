@@ -79,6 +79,10 @@ function ehUrlAmazonCreators(url: string): boolean {
   return /creatorsapi\.amazon\/catalog\//i.test((url || "").trim());
 }
 
+function ehUrlAliExpressApi(url: string): boolean {
+  return /api-sg\.aliexpress\.com\/sync/i.test((url || "").trim());
+}
+
 const URLS_CATALOGO = new Set(FONTES_GRATUITAS_BR.map((f) => normalizarUrl(f.url)));
 import {
   AlertTriangle,
@@ -112,6 +116,8 @@ interface Fonte {
   ativa: number;
   total_coletadas: number;
   ultima_coleta: string | null;
+  ultima_tentativa?: string | null;
+  ultimo_erro?: string;
 }
 
 interface GrupoWa {
@@ -258,6 +264,21 @@ export default function FontesPage() {
   const [salvandoAwin, setSalvandoAwin] = useState(false);
   const [shopeeApiConectada, setShopeeApiConectada] = useState(false);
   const [amazonCreatorsConectada, setAmazonCreatorsConectada] = useState(false);
+  const [aliexpressApiConectada, setAliexpressApiConectada] = useState(false);
+
+  // Gaveta de filtros das APIs oficiais (palavras-chave, desconto min, comissao min)
+  const [gavetaFiltrosApi, setGavetaFiltrosApi] = useState<{
+    id: string;
+    nome: string;
+    baseUrl: string;
+    fonteNome: string;
+    fonteId?: string;
+    suportaComissao: boolean;
+  } | null>(null);
+  const [filtroKeywords, setFiltroKeywords] = useState("");
+  const [filtroMinDiscount, setFiltroMinDiscount] = useState("15");
+  const [filtroMinCommission, setFiltroMinCommission] = useState("");
+  const [salvandoFiltrosApi, setSalvandoFiltrosApi] = useState(false);
 
   // Novo feed RSS
   const [rssNome, setRssNome] = useState("");
@@ -270,6 +291,9 @@ export default function FontesPage() {
   const fonteAmazonCreators = fontes.find((f) => ehUrlAmazonCreators(f.url));
   const amazonCreatorsAtiva =
     amazonCreatorsConectada && Boolean(fonteAmazonCreators && fonteAmazonCreators.ativa === 1);
+  const fonteAliExpressApi = fontes.find((f) => ehUrlAliExpressApi(f.url));
+  const aliexpressApiAtiva =
+    aliexpressApiConectada && Boolean(fonteAliExpressApi && fonteAliExpressApi.ativa === 1);
 
   const APIS_OFICIAIS = [
     {
@@ -353,22 +377,26 @@ export default function FontesPage() {
       credencialOk: false,
     },
     {
-      id: "lomadee",
-      nome: "Lomadee / Rakuten Advertising",
+      id: "aliexpress",
+      nome: "AliExpress Affiliate API",
       logo: "/logos/aliexpress.svg",
-      lojas: "Centauro, Nike, Casas Bahia, AliExpress",
-      status: "Referência / Docs",
-      conectada: false,
-      endpoint: "https://api.lomadee.com/v3/{appToken}/offer/_all",
-      docUrl: "https://developer.lomadee.com/",
-      docLabel: "Docs Lomadee API",
+      lojas: "AliExpress Brasil (Produtos Quentes em BRL)",
+      status: aliexpressApiAtiva
+        ? "Coletando ✓"
+        : aliexpressApiConectada
+          ? "Pronta p/ ativar"
+          : "Configurar em Marcas",
+      conectada: aliexpressApiAtiva,
+      endpoint: "https://api-sg.aliexpress.com/sync?method=aliexpress.affiliate.product.query",
+      docUrl: "https://openservice.aliexpress.com/",
+      docLabel: "Portal AliExpress Open Platform",
       descricao:
-        "Referência de documentação para redes de afiliados externas (coleta nativa ainda não habilitada).",
-      acao: "link" as const,
-      fonteExistente: undefined,
-      fonteNome: "",
-      fonteUrl: "",
-      credencialOk: false,
+        "Coleta produtos em alta em BRL via product.query com link oficial s.click.aliexpress.com, filtro de desconto e comissão.",
+      acao: "coletor" as const,
+      fonteExistente: fonteAliExpressApi,
+      fonteNome: "AliExpress · Affiliate Open API",
+      fonteUrl: "https://api-sg.aliexpress.com/sync?q=fone+bluetooth,ssd,smartwatch,carregador&min_discount=15",
+      credencialOk: aliexpressApiConectada,
     },
   ];
 
@@ -408,9 +436,11 @@ export default function FontesPage() {
       const di = (await resIntMarca.json()) as {
         awin?: { configurado?: boolean };
         amazon?: { creators_api?: { configurado?: boolean } };
+        aliexpress?: { configurado?: boolean };
       };
       if (di.awin?.configurado) setAwinConectada(true);
       setAmazonCreatorsConectada(Boolean(di.amazon?.creators_api?.configurado));
+      setAliexpressApiConectada(Boolean(di.aliexpress?.configurado));
     }
 
     const resShpMarca =
@@ -636,6 +666,74 @@ export default function FontesPage() {
       await carregar();
     } finally {
       setDesativandoLote(false);
+    }
+  }
+
+  function abrirFiltrosApi(api: (typeof APIS_OFICIAIS)[number]) {
+    const urlAtual = api.fonteExistente?.url || api.fonteUrl;
+    let baseUrl = api.fonteUrl.split("?")[0];
+    let q = "";
+    let minDisc = "";
+    let minComm = "";
+    try {
+      const u = new URL(urlAtual);
+      baseUrl = `${u.origin}${u.pathname}`;
+      q = u.searchParams.get("q") || u.searchParams.get("keywords") || "";
+      minDisc = u.searchParams.get("min_discount") || "";
+      minComm = u.searchParams.get("min_commission") || "";
+    } catch {
+      /* usa padrao */
+    }
+    setFiltroKeywords(q);
+    setFiltroMinDiscount(minDisc);
+    setFiltroMinCommission(minComm);
+    setGavetaFiltrosApi({
+      id: api.id,
+      nome: api.nome,
+      baseUrl,
+      fonteNome: api.fonteNome,
+      fonteId: api.fonteExistente?.id,
+      suportaComissao: api.id === "shopee" || api.id === "aliexpress",
+    });
+  }
+
+  async function salvarFiltrosApi(e: React.FormEvent) {
+    e.preventDefault();
+    if (!gavetaFiltrosApi) return;
+    setSalvandoFiltrosApi(true);
+    try {
+      const u = new URL(gavetaFiltrosApi.baseUrl);
+      if (filtroKeywords.trim()) u.searchParams.set("q", filtroKeywords.trim());
+      if (filtroMinDiscount.trim() && Number(filtroMinDiscount) > 0) {
+        u.searchParams.set("min_discount", String(Math.round(Number(filtroMinDiscount))));
+      }
+      if (gavetaFiltrosApi.suportaComissao && filtroMinCommission.trim() && Number(filtroMinCommission) > 0) {
+        u.searchParams.set("min_commission", String(Number(filtroMinCommission)));
+      }
+      const novaUrl = u.toString();
+      if (gavetaFiltrosApi.fonteId) {
+        await fetch(`/api/fontes/${gavetaFiltrosApi.fonteId}`, {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({ url: novaUrl, ativa: true }),
+        });
+      } else {
+        await fetch("/api/fontes", {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify({
+            nome: gavetaFiltrosApi.fonteNome,
+            tipo: "rss",
+            url: novaUrl,
+            intervalo_min: 15,
+          }),
+        });
+      }
+      setGavetaFiltrosApi(null);
+      setAviso(`Filtros de ${gavetaFiltrosApi.nome} salvos e coleta ativada!`);
+      await carregar();
+    } finally {
+      setSalvandoFiltrosApi(false);
     }
   }
 
@@ -1484,6 +1582,12 @@ export default function FontesPage() {
                       </span>
                     </div>
                     <p className="mt-3 text-xs leading-relaxed text-tinta-2">{item.descricao}</p>
+                    {existente?.ultimo_erro && (
+                      <p className="mt-2 flex items-start gap-1.5 rounded-[8px] border border-erro/30 bg-erro/10 px-2.5 py-1.5 text-[11px] font-medium text-erro">
+                        <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                        <span>{existente.ultimo_erro}</span>
+                      </p>
+                    )}
                   </div>
                   <div className="mt-4 flex items-center justify-between border-t border-linha pt-3">
                     <span className="text-[11px] font-medium text-tinta-3">{item.categoria}</span>
@@ -1539,8 +1643,14 @@ export default function FontesPage() {
                   <p className="mt-2 text-[11px] font-semibold text-tinta-3">{api.lojas}</p>
                   <p className="mt-2 text-xs leading-relaxed text-tinta-2">{api.descricao}</p>
                   <div className="mt-3 rounded-[8px] border border-linha bg-fundo px-2.5 py-1.5 font-mono text-[10px] text-tinta-3 break-all">
-                    {api.endpoint}
+                    {api.fonteExistente?.url || api.endpoint}
                   </div>
+                  {api.fonteExistente?.ultimo_erro && (
+                    <p className="mt-2 flex items-start gap-1.5 rounded-[8px] border border-erro/30 bg-erro/10 px-2.5 py-1.5 text-[11px] font-medium text-erro">
+                      <AlertTriangle className="mt-0.5 h-3.5 w-3.5 shrink-0" />
+                      <span>{api.fonteExistente.ultimo_erro}</span>
+                    </p>
+                  )}
                 </div>
                 <div className="mt-4 flex items-center justify-between gap-2 border-t border-linha pt-3">
                   <a
@@ -1605,31 +1715,42 @@ export default function FontesPage() {
                     </div>
                   ) : api.acao === "coletor" ? (
                     api.credencialOk ? (
-                      api.fonteExistente && api.fonteExistente.ativa === 1 ? (
+                      <div className="flex items-center gap-3">
                         <button
                           type="button"
-                          disabled={alternandoFonte === api.fonteExistente.id}
-                          onClick={() =>
-                            alternarFonte(api.fonteExistente!.id, false, api.nome)
-                          }
-                          className="text-xs font-semibold text-tinta-2 hover:text-erro hover:underline disabled:opacity-50"
+                          onClick={() => abrirFiltrosApi(api)}
+                          className="inline-flex items-center gap-1 text-xs font-medium text-tinta-2 hover:text-tinta"
+                          title="Configurar palavras-chave, desconto e comissão mínimos"
                         >
-                          {alternandoFonte === api.fonteExistente.id ? "Salvando..." : "Desativar coleta"}
+                          <SlidersHorizontal className="h-3 w-3" />
+                          <span>Filtros</span>
                         </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={alternandoFonte === normalizarUrl(api.fonteUrl)}
-                          onClick={() => ativarFonteCatalogo(api.fonteNome, api.fonteUrl)}
-                          className="text-xs font-semibold text-fogo hover:underline disabled:opacity-50"
-                        >
-                          {alternandoFonte === normalizarUrl(api.fonteUrl)
-                            ? "Ativando..."
-                            : api.fonteExistente
-                              ? "Reativar coleta"
-                              : "Ativar coleta"}
-                        </button>
-                      )
+                        {api.fonteExistente && api.fonteExistente.ativa === 1 ? (
+                          <button
+                            type="button"
+                            disabled={alternandoFonte === api.fonteExistente.id}
+                            onClick={() =>
+                              alternarFonte(api.fonteExistente!.id, false, api.nome)
+                            }
+                            className="text-xs font-semibold text-tinta-2 hover:text-erro hover:underline disabled:opacity-50"
+                          >
+                            {alternandoFonte === api.fonteExistente.id ? "Salvando..." : "Desativar"}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            disabled={alternandoFonte === normalizarUrl(api.fonteUrl)}
+                            onClick={() => ativarFonteCatalogo(api.fonteNome, api.fonteUrl)}
+                            className="text-xs font-semibold text-fogo hover:underline disabled:opacity-50"
+                          >
+                            {alternandoFonte === normalizarUrl(api.fonteUrl)
+                              ? "Ativando..."
+                              : api.fonteExistente
+                                ? "Reativar"
+                                : "Ativar coleta"}
+                          </button>
+                        )}
+                      </div>
                     ) : (
                       <Link
                         href="/marcas"
@@ -2458,6 +2579,72 @@ export default function FontesPage() {
           >
             <Shield className="h-4 w-4" />
             <span>{salvandoAwin ? "Salvando..." : "Salvar e ativar Awin"}</span>
+          </button>
+        </form>
+      </Gaveta>
+
+      {/* GAVETA: FILTROS DAS APIS OFICIAIS */}
+      <Gaveta
+        aberta={Boolean(gavetaFiltrosApi)}
+        onFechar={() => setGavetaFiltrosApi(null)}
+        titulo={`Filtros · ${gavetaFiltrosApi?.nome || ""}`}
+        subtitulo="Refine o que entra na fila (palavras-chave rotacionam a cada ciclo automaticamente)."
+      >
+        <form onSubmit={salvarFiltrosApi} className="space-y-4">
+          <div>
+            <label className="mb-1 block text-xs font-semibold text-tinta-2">
+              Palavras-chave (separadas por vírgula, opcional)
+            </label>
+            <input
+              value={filtroKeywords}
+              onChange={(e) => setFiltroKeywords(e.target.value)}
+              placeholder="Ex: fone bluetooth, ssd, airfryer, smartwatch"
+              className="campo"
+            />
+            <p className="mt-1 text-[11px] text-tinta-3">
+              Deixe vazio para puxar os mais vendidos/em alta gerais (com rotação automática de páginas).
+            </p>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                Desconto mínimo (%)
+              </label>
+              <input
+                type="number"
+                min={0}
+                max={95}
+                value={filtroMinDiscount}
+                onChange={(e) => setFiltroMinDiscount(e.target.value)}
+                placeholder="Ex: 15"
+                className="campo font-mono"
+              />
+            </div>
+            {gavetaFiltrosApi?.suportaComissao && (
+              <div>
+                <label className="mb-1 block text-xs font-semibold text-tinta-2">
+                  Comissão mínima (%)
+                </label>
+                <input
+                  type="number"
+                  min={0}
+                  max={95}
+                  step="0.5"
+                  value={filtroMinCommission}
+                  onChange={(e) => setFiltroMinCommission(e.target.value)}
+                  placeholder="Ex: 5"
+                  className="campo font-mono"
+                />
+              </div>
+            )}
+          </div>
+          <button
+            type="submit"
+            disabled={salvandoFiltrosApi}
+            className="inline-flex h-11 w-full items-center justify-center gap-2 rounded-[10px] bg-acao text-sm font-semibold text-acao-texto hover:bg-acao-forte disabled:opacity-50"
+          >
+            <SlidersHorizontal className="h-4 w-4" />
+            <span>{salvandoFiltrosApi ? "Salvando..." : "Salvar filtros e ativar"}</span>
           </button>
         </form>
       </Gaveta>

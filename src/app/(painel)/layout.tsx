@@ -1,8 +1,10 @@
+import Link from "next/link";
 import { redirect } from "next/navigation";
 import { BarraTopo } from "@/components/layout/barra-topo";
 import { Sidebar } from "@/components/layout/sidebar";
 import { getConfigOperacao, getDb, type Conexao, type Fonte, type Marca, type Oferta } from "@/lib/db";
 import { tagValida } from "@/lib/afiliado";
+import { listarAlertasIntegracoes } from "@/lib/afiliado-config";
 import { getDbV3, type CrmContato } from "@/lib/db-v3";
 import { getDbV4 } from "@/lib/db-v4";
 import { estaInstalado, usuarioAtual } from "@/lib/auth";
@@ -110,6 +112,8 @@ export default async function PainelLayout({
     vitrine: ofertasAtivas.some((o) => o.status === "aprovada" || o.status === "enviada"),
   };
 
+  const alertasIntegracoes = listarAlertasIntegracoes();
+
   return (
     <div className="min-h-[100svh]">
       <Sidebar
@@ -127,6 +131,29 @@ export default async function PainelLayout({
       <div className="conteudo-painel">
         <main className="pagina-entra mx-auto w-full max-w-[1200px] px-4 pb-20 pt-5 sm:px-10 sm:pt-7">
           <BarraTopo ofertasPendentes={pendentes} />
+          {alertasIntegracoes.length > 0 && (
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-2 rounded-[12px] border border-alerta/40 bg-alerta-suave px-4 py-2.5 text-xs text-tinta">
+              <div className="space-y-0.5">
+                <p className="font-bold text-alerta">
+                  Atenção: {alertasIntegracoes.length === 1 ? "1 sessão de afiliado expirada" : `${alertasIntegracoes.length} sessões de afiliado expiradas`}
+                </p>
+                <p className="text-tinta-2">
+                  {alertasIntegracoes
+                    .map(
+                      (a) =>
+                        `${a.plataforma === "amazon" ? "Amazon SiteStripe" : "Mercado Livre"} (${a.marcaNome}): ${a.erro}`
+                    )
+                    .join(" · ")}
+                </p>
+              </div>
+              <Link
+                href="/marcas"
+                className="shrink-0 rounded-[8px] bg-acao px-3 py-1.5 font-semibold text-acao-texto hover:bg-acao-forte"
+              >
+                Renovar em Marcas
+              </Link>
+            </div>
+          )}
           {children}
         </main>
       </div>

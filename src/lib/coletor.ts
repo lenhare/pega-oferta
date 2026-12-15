@@ -22,7 +22,16 @@ import { extrairMetadadosUrl, registrarCupomAutomatico } from "./scraper-og";
 import { registrarPrecoHistorico } from "./db-v3";
 import { fetchSeguro } from "./rede-segura";
 import { getConfigAfiliadoApis } from "./afiliado-config";
+import { buscarProdutosQuentesAliExpressApi } from "./afiliado-apis";
 import { buscarOfertasAmazonCreators } from "./amazon-creators-api";
+import {
+  extrairCuponsPromobitPayload,
+  lerFiltrosUrlColetor,
+  normalizarOfertasShopeePayload,
+  normalizarPromocoesAwinPayload,
+  type AwinPromotionRaw,
+  type ShopeeNodeRaw,
+} from "./coletor-parsers";
 import { consultaShopee, credenciaisShopee, finalizarLinkAfiliado } from "./shopee-api";
 import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
 import { canalTelegramDaUrl, lerPostsDaPrevia, urlPreviaTelegram } from "./telegram-publico";
@@ -329,20 +338,8 @@ async function coletarPromobit(fonte: Fonte, marca: Marca): Promise<ResultadoCol
       };
     };
 
-    const extrairListaCupons = (val: unknown): PromobitCoupon[] => {
-      if (Array.isArray(val)) return val as PromobitCoupon[];
-      if (val && typeof val === "object" && Array.isArray((val as { coupons?: unknown }).coupons)) {
-        return (val as { coupons: PromobitCoupon[] }).coupons;
-      }
-      return [];
-    };
-
     const pp = json.props?.pageProps || {};
-    const cuponsPromobit: PromobitCoupon[] = [
-      ...extrairListaCupons(pp.serverCoupons),
-      ...extrairListaCupons(pp.coupons),
-      ...extrairListaCupons(pp.initialCoupons),
-    ];
+    const cuponsPromobit = extrairCuponsPromobitPayload(pp);
     const brutas: PromobitOffer[] = [
       ...(pp.serverOffers?.offers || []),
       ...(pp.serverFeaturedOffers || []),
@@ -469,21 +466,9 @@ async function coletarPromobit(fonte: Fonte, marca: Marca): Promise<ResultadoCol
 
     // Importa tambem os cupons reais do Promobit direto no Radar de Cupons
     let cuponsNovos = 0;
-    const cuponsVistos = new Set<string>();
     for (const c of cuponsPromobit) {
-      const cod = (c.couponCode || "").trim().toUpperCase();
-      if (!cod || cod.length < 4) continue;
       const lojaCup = mapearLojaPorDominio(c.storeDomain, c.storeName);
-      const chaveCupom = `${lojaCup}:${cod}`;
-      if (cuponsVistos.has(chaveCupom)) continue;
-      cuponsVistos.add(chaveCupom);
-      const desc =
-        c.couponTitle || c.couponDiscount || c.couponInstructions || `Cupom ${c.storeName || ""}`;
-      const inseriu = registrarCupomAutomatico(
-        cod,
-        lojaCup,
-        `${c.storeName ? `${c.storeName} · ` : ""}${desc}`
-      );
+      const inseriu = registrarCupomAutomatico(c.codigo, lojaCup, c.descricao);
       res.cupons = (res.cupons || 0) + 1;
       if (inseriu) cuponsNovos++;
     }
@@ -500,6 +485,39 @@ async function coletarPromobit(fonte: Fonte, marca: Marca): Promise<ResultadoCol
   } catch (err) {
     res.erro = err instanceof Error ? err.message : "Erro ao coletar Promobit.";
     return res;
+  }
+}
+
+const cursorColetorApi = new Map<string, number>();
+
+function proximaIteracaoColetor(fonteId: string): number {
+  const n = (cursorColetorApi.get(fonteId) || 0) + 1;
+  cursorColetorApi.set(fonteId, n);
+  return n;
+}
+
+async function buscarOgImageLeve(urlStr: string): Promise<string> {
+  if (!urlStr || !/^https?:\/\//i.test(urlStr)) return "";
+  try {
+    const res = await fetchSeguro(urlStr, {
+      redirect: "follow",
+      signal: AbortSignal.timeout(4_000),
+      headers: {
+        "User-Agent": UA_NAVEGADOR,
+        Accept: "text/html,application/xhtml+xml",
+        "Accept-Language": "pt-BR,pt;q=0.9",
+      },
+    });
+    if (!res.ok) return "";
+    const html = (await res.text()).slice(0, 120_000);
+    const m =
+      html.match(/<meta[^>]+property=["']og:image["'][^>]+content=["']([^"']+)["']/i) ||
+      html.match(/<meta[^>]+content=["']([^"']+)["'][^>]+property=["']og:image["']/i) ||
+      html.match(/<meta[^>]+name=["']twitter:image["'][^>]+content=["']([^"']+)["']/i);
+    const img = (m?.[1] || "").trim().replace(/&amp;/g, "&");
+    return /^https?:\/\//i.test(img) ? img : "";
+  } catch {
+    return "";
   }
 }
 
@@ -536,20 +554,8 @@ async function coletarAwinPromotions(fonte: Fonte, marca: Marca): Promise<Result
       res.erro = `Awin API retornou HTTP ${response.status}.`;
       return res;
     }
-    const json = (await response.json()) as {
-      data?: Array<{
-        promotionId?: number | string;
-        type?: string;
-        title?: string;
-        description?: string;
-        voucher?: { code?: string };
-        advertiser?: { id?: number; name?: string };
-        url?: string;
-        urlTracking?: string;
-        startDate?: string;
-      }>;
-    };
-    const itens = json.data || [];
+    const json = (await response.json()) as { data?: AwinPromotionRaw[] };
+    const itens = normalizarPromocoesAwinPayload(json.data || []);
     res.lidas = itens.length;
     const db = getDb();
     const insertStmt = db.prepare(`
@@ -561,33 +567,25 @@ async function coletarAwinPromotions(fonte: Fonte, marca: Marca): Promise<Result
     `);
 
     let cuponsNovos = 0;
+    let imagensBuscadas = 0;
     for (const it of itens) {
-      const anunciante = (it.advertiser?.name || "").trim();
-      const tituloBruto = (it.title || it.description || "").trim();
-      const titulo = limparTituloOferta(
-        anunciante && !tituloBruto.toLowerCase().includes(anunciante.toLowerCase())
-          ? `${anunciante}: ${tituloBruto}`
-          : tituloBruto
-      ).slice(0, 140);
-      const code = (it.voucher?.code || "").trim().toUpperCase();
-      if (code) {
+      const titulo = limparTituloOferta(it.titulo).slice(0, 140);
+      if (it.cupom) {
         const inseriu = registrarCupomAutomatico(
-          code,
+          it.cupom,
           "awin",
-          `${anunciante ? `${anunciante} · ` : ""}${it.title || it.description || "Cupom Awin"}`
+          `${it.anunciante ? `${it.anunciante} · ` : ""}${it.titulo || it.descricao || "Cupom Awin"}`
         );
         res.cupons = (res.cupons || 0) + 1;
         if (inseriu) cuponsNovos++;
       }
 
-      const urlTracking = (it.urlTracking || "").trim();
-      const urlOriginal = (it.url || urlTracking).trim();
-      if (!titulo || !urlOriginal) {
+      if (!titulo || !it.urlOriginal) {
         res.filtradas++;
         continue;
       }
 
-      const textoCombinado = `${titulo}\n${it.description || ""}`;
+      const textoCombinado = `${titulo}\n${it.descricao}`;
       const { preco, precoAntigo, descontoPct } = extrairPrecos(textoCombinado);
       if (!passaNosFiltros(titulo, preco, marca)) {
         res.filtradas++;
@@ -596,18 +594,18 @@ async function coletarAwinPromotions(fonte: Fonte, marca: Marca): Promise<Result
 
       const hashDedup = it.promotionId
         ? `awin:promo:${it.promotionId}`
-        : extrairHashDedup(urlOriginal, titulo);
-      if (jaExisteRecente(hashDedup, titulo, urlOriginal)) {
+        : extrairHashDedup(it.urlOriginal, titulo);
+      if (jaExisteRecente(hashDedup, titulo, it.urlOriginal)) {
         res.duplicadas++;
         continue;
       }
       const liberar = reservarDedup(hashDedup, titulo);
       try {
-        const urlAfiliado = urlTracking || urlOriginal;
-        const criadoEm =
-          it.startDate && !Number.isNaN(Date.parse(it.startDate))
-            ? new Date(it.startDate).toISOString()
-            : new Date().toISOString();
+        let imagem = "";
+        if (imagensBuscadas < 6 && !/awin1\.com/i.test(it.urlOriginal)) {
+          imagensBuscadas++;
+          imagem = await buscarOgImageLeve(it.urlOriginal);
+        }
 
         insertStmt.run(
           gerarId("ofr"),
@@ -618,14 +616,14 @@ async function coletarAwinPromotions(fonte: Fonte, marca: Marca): Promise<Result
           preco,
           precoAntigo,
           descontoPct,
-          code,
-          urlOriginal,
-          urlAfiliado,
-          "",
+          it.cupom,
+          it.urlOriginal,
+          it.urlAfiliado,
+          imagem,
           hashDedup,
-          anunciante ? `Awin · ${anunciante}` : "Awin Promotions API",
+          it.anunciante ? `Awin · ${it.anunciante}` : "Awin Promotions API",
           textoCombinado.slice(0, 500),
-          criadoEm
+          it.criadoEm
         );
         if (preco > 0) registrarPrecoHistorico(hashDedup, preco);
         res.novas++;
@@ -659,31 +657,35 @@ async function coletarShopeeOpenApi(fonte: Fonte, marca: Marca): Promise<Resulta
   }
 
   try {
+    const filtros = lerFiltrosUrlColetor(fonte.url);
+    const iter = proximaIteracaoColetor(fonte.id);
+    const page = filtros.page || ((iter - 1) % 5) + 1;
+    const keyword =
+      filtros.keywords.length > 0 ? filtros.keywords[(iter - 1) % filtros.keywords.length] : "";
+    const argsParts = [`sortType: 2`, `page: ${page}`, `limit: 20`];
+    if (keyword) argsParts.push(`keyword: ${JSON.stringify(keyword)}`);
+
     type RespShopee = {
       productOfferV2?: {
-        nodes?: Array<{
-          itemId?: number | string;
-          productName?: string;
-          priceMin?: string | number;
-          priceMax?: string | number;
-          priceDiscountRate?: number;
-          imageUrl?: string;
-          offerLink?: string;
-          productLink?: string;
-          commissionRate?: string | number;
-        }>;
+        nodes?: ShopeeNodeRaw[];
       };
     };
 
-    const query = `query { productOfferV2(sortType: 2, page: 1, limit: 20) { nodes { itemId productName priceMin priceMax priceDiscountRate imageUrl offerLink productLink commissionRate } } }`;
+    const query = `query { productOfferV2(${argsParts.join(", ")}) { nodes { itemId productName priceMin priceMax priceDiscountRate imageUrl offerLink productLink commissionRate } } }`;
     const r = await consultaShopee<RespShopee>(query, cred, 12_000);
     if (!r.ok) {
       res.erro = r.erro;
       return res;
     }
 
-    const nodes = r.data.productOfferV2?.nodes || [];
-    res.lidas = nodes.length;
+    const rawNodes = r.data.productOfferV2?.nodes || [];
+    const ofertas = normalizarOfertasShopeePayload(rawNodes, {
+      minDiscount: filtros.minDiscount,
+      minCommission: filtros.minCommission,
+    });
+    res.lidas = rawNodes.length;
+    res.filtradas += Math.max(0, rawNodes.length - ofertas.length);
+
     const db = getDb();
     const insertStmt = db.prepare(`
       INSERT INTO ofertas (
@@ -693,61 +695,40 @@ async function coletarShopeeOpenApi(fonte: Fonte, marca: Marca): Promise<Resulta
       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, NULL)
     `);
 
-    for (const n of nodes) {
-      const titulo = limparTituloOferta(n.productName || "").slice(0, 140);
-      const preco = Number(n.priceMin) || 0;
-      const urlOriginal = (n.productLink || "").trim();
-      const urlAfiliado = (n.offerLink || urlOriginal).trim();
-      if (!titulo || !urlOriginal || preco <= 0) {
-        res.filtradas++;
-        continue;
-      }
-      if (!passaNosFiltros(titulo, preco, marca)) {
+    for (const o of ofertas) {
+      const titulo = limparTituloOferta(o.titulo).slice(0, 140);
+      if (!titulo || !passaNosFiltros(titulo, o.preco, marca)) {
         res.filtradas++;
         continue;
       }
 
-      const hashDedup = n.itemId ? `shopee:${n.itemId}` : extrairHashDedup(urlOriginal, titulo);
-      if (jaExisteRecente(hashDedup, titulo, urlOriginal)) {
+      const hashDedup = o.itemId ? `shopee:${o.itemId}` : extrairHashDedup(o.urlOriginal, titulo);
+      if (jaExisteRecente(hashDedup, titulo, o.urlOriginal)) {
         res.duplicadas++;
         continue;
       }
 
       const liberar = reservarDedup(hashDedup, titulo);
       try {
-        const descRate = Number(n.priceDiscountRate || 0);
-        let precoAntigo: number | null = null;
-        if (descRate > 0 && descRate < 95) {
-          precoAntigo = Math.round((preco / (1 - descRate / 100)) * 100) / 100;
-        } else if (Number(n.priceMax) > preco) {
-          precoAntigo = Number(n.priceMax);
-        }
-        const descontoPct =
-          descRate > 0
-            ? Math.round(descRate)
-            : precoAntigo && precoAntigo > preco
-              ? Math.round(((precoAntigo - preco) / precoAntigo) * 100)
-              : null;
-
         insertStmt.run(
           gerarId("ofr"),
           marca.id,
           fonte.id,
           titulo,
           "shopee",
-          preco,
-          precoAntigo,
-          descontoPct,
+          o.preco,
+          o.precoAntigo,
+          o.descontoPct,
           "",
-          urlOriginal,
-          urlAfiliado,
-          (n.imageUrl || "").trim(),
+          o.urlOriginal,
+          o.urlAfiliado,
+          o.imagemUrl,
           hashDedup,
-          "Shopee Open API",
-          `${titulo} — R$ ${preco.toFixed(2)}`.slice(0, 300),
+          keyword ? `Shopee Open API · ${keyword}` : "Shopee Open API",
+          `${titulo} — R$ ${o.preco.toFixed(2)}`.slice(0, 300),
           new Date().toISOString()
         );
-        registrarPrecoHistorico(hashDedup, preco);
+        registrarPrecoHistorico(hashDedup, o.preco);
         res.novas++;
       } finally {
         liberar();
@@ -764,6 +745,93 @@ async function coletarShopeeOpenApi(fonte: Fonte, marca: Marca): Promise<Resulta
   }
 }
 
+async function coletarAliExpressOpenApi(fonte: Fonte, marca: Marca): Promise<ResultadoColeta> {
+  const res: ResultadoColeta = {
+    fonte_id: fonte.id,
+    fonte_nome: fonte.nome,
+    lidas: 0,
+    novas: 0,
+    duplicadas: 0,
+    filtradas: 0,
+  };
+
+  const filtros = lerFiltrosUrlColetor(fonte.url);
+  const iter = proximaIteracaoColetor(fonte.id);
+  const pageNo = filtros.page || ((iter - 1) % 5) + 1;
+  const keyword =
+    filtros.keywords.length > 0 ? filtros.keywords[(iter - 1) % filtros.keywords.length] : "";
+
+  const r = await buscarProdutosQuentesAliExpressApi(marca.id, {
+    keywords: keyword || undefined,
+    pageNo,
+    pageSize: 20,
+    minDiscount: filtros.minDiscount,
+    minCommission: filtros.minCommission,
+  });
+  if (!r.ok) {
+    res.erro = r.erro;
+    return res;
+  }
+
+  const itens = r.itens;
+  res.lidas = itens.length;
+  const db = getDb();
+  const insertStmt = db.prepare(`
+    INSERT INTO ofertas (
+      id, marca_id, fonte_id, titulo, loja, preco, preco_antigo, desconto_pct,
+      cupom, url_original, url_afiliado, imagem_url, hash_dedup, status,
+      cliques, exemplo, origem_label, texto_original, criado_em, enviada_em
+    ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'nova', 0, 0, ?, ?, ?, NULL)
+  `);
+
+  for (const it of itens) {
+    const titulo = limparTituloOferta(it.titulo).slice(0, 140);
+    if (!titulo || !passaNosFiltros(titulo, it.preco, marca)) {
+      res.filtradas++;
+      continue;
+    }
+
+    const hashDedup = it.productId
+      ? `aliexpress:${it.productId}`
+      : extrairHashDedup(it.urlOriginal, titulo);
+    if (jaExisteRecente(hashDedup, titulo, it.urlOriginal)) {
+      res.duplicadas++;
+      continue;
+    }
+
+    const liberar = reservarDedup(hashDedup, titulo);
+    try {
+      insertStmt.run(
+        gerarId("ofr"),
+        marca.id,
+        fonte.id,
+        titulo,
+        "aliexpress",
+        it.preco,
+        it.precoAntigo,
+        it.descontoPct,
+        "",
+        it.urlOriginal,
+        it.urlAfiliado,
+        it.imagemUrl,
+        hashDedup,
+        keyword ? `AliExpress API · ${keyword}` : "AliExpress Open API",
+        `${titulo} — R$ ${it.preco.toFixed(2)}`.slice(0, 300),
+        new Date().toISOString()
+      );
+      registrarPrecoHistorico(hashDedup, it.preco);
+      res.novas++;
+    } finally {
+      liberar();
+    }
+  }
+
+  db.prepare(
+    "UPDATE fontes SET ultima_coleta = ?, total_coletadas = total_coletadas + ? WHERE id = ?"
+  ).run(new Date().toISOString(), res.novas, fonte.id);
+  return res;
+}
+
 async function coletarAmazonCreatorsApi(fonte: Fonte, marca: Marca): Promise<ResultadoColeta> {
   const res: ResultadoColeta = {
     fonte_id: fonte.id,
@@ -774,19 +842,18 @@ async function coletarAmazonCreatorsApi(fonte: Fonte, marca: Marca): Promise<Res
     filtradas: 0,
   };
 
-  let keywords = "oferta";
-  try {
-    const u = new URL(fonte.url);
-    const q = (u.searchParams.get("q") || u.searchParams.get("keywords") || "").trim();
-    if (q) keywords = q;
-  } catch {
-    /* usa padrao */
-  }
+  const filtros = lerFiltrosUrlColetor(fonte.url);
+  const iter = proximaIteracaoColetor(fonte.id);
+  const keywords =
+    filtros.keywords.length > 0
+      ? filtros.keywords[(iter - 1) % filtros.keywords.length]
+      : "oferta";
+  const minSavingPercent = filtros.minDiscount > 0 ? filtros.minDiscount : 10;
 
   const r = await buscarOfertasAmazonCreators(keywords, marca.id, {
     partnerTag: marca.amazon_tag,
     limit: 10,
-    minSavingPercent: 10,
+    minSavingPercent,
   });
   if (!r.ok) {
     res.erro = r.erro;
@@ -1124,7 +1191,23 @@ async function coletarTelegramPublico(fonte: Fonte, marca: Marca, canal: string)
   }
 }
 
+function registrarStatusColetaFonte(fonteId: string, erro?: string) {
+  try {
+    getDb()
+      .prepare("UPDATE fontes SET ultima_tentativa = ?, ultimo_erro = ? WHERE id = ?")
+      .run(new Date().toISOString(), (erro || "").slice(0, 400), fonteId);
+  } catch {
+    /* ignora em bancos sem a coluna */
+  }
+}
+
 export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
+  const resultado = await executarColetaFonte(fonte);
+  registrarStatusColetaFonte(fonte.id, resultado.erro);
+  return resultado;
+}
+
+async function executarColetaFonte(fonte: Fonte): Promise<ResultadoColeta> {
   const db = getDb();
   const res: ResultadoColeta = {
     fonte_id: fonte.id,
@@ -1166,6 +1249,9 @@ export async function coletarFonteRss(fonte: Fonte): Promise<ResultadoColeta> {
   }
   if (/open-api\.affiliate\.shopee\.com\.br\/graphql/i.test(fonte.url)) {
     return coletarShopeeOpenApi(fonte, marca);
+  }
+  if (/api-sg\.aliexpress\.com\/sync/i.test(fonte.url)) {
+    return coletarAliExpressOpenApi(fonte, marca);
   }
   if (/creatorsapi\.amazon\/catalog\//i.test(fonte.url)) {
     return coletarAmazonCreatorsApi(fonte, marca);
