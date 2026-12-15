@@ -25,6 +25,20 @@ function waHeaders() {
   return { "Content-Type": "application/json", ...cabecalhosWhatsapp() };
 }
 
+function pausaHumana(minMs: number, maxMs: number): Promise<void> {
+  const ms = Math.floor(Math.random() * (maxMs - minMs + 1)) + minMs;
+  return new Promise((r) => setTimeout(r, ms));
+}
+
+let filaAcoesModerador: Promise<unknown> = Promise.resolve();
+
+/** Serializa acoes no WhatsApp Moderador para evitar rajadas em ataques de spam (raid). */
+function enfileirarAcaoModerador<T>(fn: () => Promise<T>): Promise<T> {
+  const prox = filaAcoesModerador.then(fn, fn);
+  filaAcoesModerador = prox.catch(() => null);
+  return prox;
+}
+
 async function chamarBaileys(rota: string, body: Record<string, unknown>) {
   const res = await fetch(`${WA_URL}/${rota}`, {
     method: "POST",
@@ -96,10 +110,13 @@ export async function processarEventoModeracao(
     const palavra = encontrarPalavraProibida(evento.texto, config.blacklist);
     if (palavra) {
       if (!modoTeste) {
-        const del = await chamarBaileys("deletar", {
-          instancia,
-          jid: evento.jid,
-          msg_key: evento.msg_key,
+        const del = await enfileirarAcaoModerador(async () => {
+          await pausaHumana(1200, 2500);
+          return chamarBaileys("deletar", {
+            instancia,
+            jid: evento.jid,
+            msg_key: evento.msg_key,
+          });
         }).catch((e) => ({ ok: false, erro: e instanceof Error ? e.message : "Erro ao deletar" }));
         if (!del.ok) {
           registrarLogModeracao({
@@ -133,18 +150,24 @@ export async function processarEventoModeracao(
       );
 
       if (!modoTeste) {
-        await chamarBaileys("enviar", {
-          instancia,
-          destino: evento.jid,
-          texto: textoAviso,
-          mentions: participanteJid ? [participanteJid] : [],
+        await enfileirarAcaoModerador(async () => {
+          await pausaHumana(1000, 2200);
+          return chamarBaileys("enviar", {
+            instancia,
+            destino: evento.jid,
+            texto: textoAviso,
+            mentions: participanteJid ? [participanteJid] : [],
+          });
         }).catch(() => {});
 
         if (atingiuLimite && participanteJid) {
-          const ban = await chamarBaileys("remover-participante", {
-            instancia,
-            jid: evento.jid,
-            participant: participanteJid,
+          const ban = await enfileirarAcaoModerador(async () => {
+            await pausaHumana(1500, 3000);
+            return chamarBaileys("remover-participante", {
+              instancia,
+              jid: evento.jid,
+              participant: participanteJid,
+            });
           }).catch((e) => ({ ok: false, erro: e instanceof Error ? e.message : "Erro ao remover" }));
           if (ban.ok) {
             marcarParticipanteBanido(aviso.id);
@@ -219,10 +242,13 @@ export async function processarEventoModeracao(
     }
 
     if (!modoTeste) {
-      const del = await chamarBaileys("deletar", {
-        instancia,
-        jid: evento.jid,
-        msg_key: evento.msg_key,
+      const del = await enfileirarAcaoModerador(async () => {
+        await pausaHumana(1200, 2500);
+        return chamarBaileys("deletar", {
+          instancia,
+          jid: evento.jid,
+          msg_key: evento.msg_key,
+        });
       }).catch((e) => ({ ok: false, erro: e instanceof Error ? e.message : "Erro ao deletar" }));
 
       if (!del.ok) {
@@ -247,11 +273,14 @@ export async function processarEventoModeracao(
         url_afiliado: oferta.url_afiliado,
       });
 
-      const envio = await chamarBaileys("enviar", {
-        instancia,
-        destino: evento.jid,
-        texto: oferta.preview_mensagem,
-        ...(banner ? { imagem_base64: banner.dataUrl } : oferta.imagem_url ? { imagem_url: oferta.imagem_url } : {}),
+      const envio = await enfileirarAcaoModerador(async () => {
+        await pausaHumana(1200, 2400);
+        return chamarBaileys("enviar", {
+          instancia,
+          destino: evento.jid,
+          texto: oferta.preview_mensagem,
+          ...(banner ? { imagem_base64: banner.dataUrl } : oferta.imagem_url ? { imagem_url: oferta.imagem_url } : {}),
+        });
       }).catch((e) => ({ ok: false, erro: e instanceof Error ? e.message : "Erro ao enviar" }));
 
       if (!envio.ok) {
