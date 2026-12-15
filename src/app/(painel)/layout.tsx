@@ -5,6 +5,7 @@ import { Sidebar } from "@/components/layout/sidebar";
 import { getConfigOperacao, getDb, type Conexao, type Fonte, type Marca, type Oferta } from "@/lib/db";
 import { tagValida } from "@/lib/afiliado";
 import { listarAlertasIntegracoes } from "@/lib/afiliado-config";
+import { contarRenovacoesUrgentesNso } from "@/lib/nso-db";
 import { getDbV3, type CrmContato } from "@/lib/db-v3";
 import { getDbV4 } from "@/lib/db-v4";
 import { estaInstalado, usuarioAtual } from "@/lib/auth";
@@ -113,6 +114,7 @@ export default async function PainelLayout({
   };
 
   const alertasIntegracoes = listarAlertasIntegracoes();
+  const nsoRenovacoes = contarRenovacoesUrgentesNso(30);
 
   return (
     <div className="min-h-[100svh]">
@@ -125,6 +127,7 @@ export default async function PainelLayout({
         nomeOperacao={config.nome_vitrine}
         desejosMatch={desejosMatch}
         monitoresAtingidos={monitoresAtingidos}
+        nsoRenovacoes={nsoRenovacoes}
         arrobaMarca={config.arroba_marca}
         logoUrl={config.logo_data_url}
       />

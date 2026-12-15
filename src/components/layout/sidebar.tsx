@@ -32,6 +32,7 @@ import {
   Share2,
   UserCog,
   CalendarClock,
+  Gamepad2,
   Image as ImageIcon,
   ShieldCheck,
   X,
@@ -53,6 +54,7 @@ interface SidebarProps {
   nomeOperacao?: string;
   desejosMatch?: number;
   monitoresAtingidos?: number;
+  nsoRenovacoes?: number;
   arrobaMarca?: string;
   logoUrl?: string;
 }
@@ -311,6 +313,7 @@ export function Sidebar({
   nomeOperacao = "Pega Oferta",
   desejosMatch = 0,
   monitoresAtingidos = 0,
+  nsoRenovacoes = 0,
   arrobaMarca = "@pegaoferta",
   logoUrl = "",
 }: SidebarProps) {
@@ -435,6 +438,15 @@ export function Sidebar({
           corBg: "var(--sec-monitor-bg)",
           corFg: "var(--sec-monitor-fg)",
           conta: monitoresAtingidos,
+          pendencia: true,
+        },
+        {
+          href: "/familia-nso",
+          label: "Família NSO",
+          icon: Gamepad2,
+          corBg: "rgba(230, 0, 18, 0.12)",
+          corFg: "#E60012",
+          conta: nsoRenovacoes,
           pendencia: true,
         },
       ],
