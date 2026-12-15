@@ -382,11 +382,22 @@ export function normalizarUrlFonte(url: string): string {
 }
 
 function seedInitialData(db: DatabaseSync) {
-  // Migra feed antigo do Gatry (hoje SPA sem XML) para Promobit real em bancos existentes
+  // Remove fontes de ofertas do Promobit (bloqueadas pelo GoCache WAF), mantendo apenas a Central de Cupons
   try {
-    db.prepare(
-      "UPDATE fontes SET nome = 'Promobit · Ofertas & Cupons ao vivo', url = 'https://www.promobit.com.br/', intervalo_min = 10, ativa = 1 WHERE url LIKE '%gatry.com/feed%'"
-    ).run();
+    const limpouPromobit = db
+      .prepare("SELECT 1 FROM configuracoes WHERE chave = 'promobit_ofertas_removidas_v1'")
+      .get();
+    if (!limpouPromobit) {
+      db.prepare(
+        "UPDATE ofertas SET fonte_id = NULL WHERE fonte_id IN (SELECT id FROM fontes WHERE url LIKE '%promobit.com.br%' AND url NOT LIKE '%promobit.com.br/cupons%')"
+      ).run();
+      db.prepare(
+        "DELETE FROM fontes WHERE url LIKE '%promobit.com.br%' AND url NOT LIKE '%promobit.com.br/cupons%'"
+      ).run();
+      db.prepare(
+        "INSERT OR IGNORE INTO configuracoes (chave, valor) VALUES ('promobit_ofertas_removidas_v1', 'true')"
+      ).run();
+    }
     const temPromobitCupons = db
       .prepare("SELECT id FROM fontes WHERE url LIKE '%promobit.com.br/cupons%' LIMIT 1")
       .get() as { id: string } | undefined;
@@ -453,14 +464,14 @@ function seedInitialData(db: DatabaseSync) {
   `);
 
   fontesStmt.run(
-    "fnt_promobit",
-    "Promobit · Ofertas & Cupons ao vivo",
+    "fnt_promobit_cupons",
+    "Promobit · Central de Cupons",
     "rss",
-    "https://www.promobit.com.br/",
+    "https://www.promobit.com.br/cupons/",
     "outra",
     marcaPrincipalId,
     1,
-    10,
+    15,
     null,
     0,
     agora

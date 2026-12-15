@@ -22,17 +22,8 @@ interface FonteCatalogo {
   descricao: string;
 }
 
-// Catalogo gratuito BR: mesma lista de nichos que o sistema usa para classificar e postar
+// Catalogo gratuito BR: apenas fontes testadas e funcionais (ofertas + cupons)
 const FONTES_GRATUITAS_BR: FonteCatalogo[] = [
-  {
-    sigla: "PB",
-    cor: "#007AFF",
-    nome: "Promobit · Ofertas do Dia",
-    url: "https://www.promobit.com.br/",
-    categoria: "Ofertas gerais",
-    nicho: "geral",
-    descricao: "Ofertas quentes do dia com foto, preço antigo e desconto. Entra só o que tem link oficial da loja, com a sua tag.",
-  },
   {
     sigla: "%",
     cor: "#B45309",
@@ -59,7 +50,7 @@ const FONTES_GRATUITAS_BR: FonteCatalogo[] = [
       url: f.url,
       categoria: n.nome,
       nicho: n.id,
-      descricao: `Ofertas de ${f.nome.replace("Promobit · ", "")} com link oficial da loja e a sua tag de afiliado.`,
+      descricao: `Ofertas de ${f.nome} com link oficial da loja e a sua tag de afiliado.`,
     }))
   ),
 ];
@@ -1176,7 +1167,7 @@ export default function FontesPage() {
               </div>
               <p className="mt-1.5 text-xs leading-relaxed text-tinta-2">
                 Captação limpa direto de <strong>portais de promoções</strong> e{" "}
-                <strong>APIs oficiais de afiliados</strong> (Promobit, Awin, feeds RSS). Zero
+                <strong>APIs oficiais de afiliados</strong> (Pechinchou, Shopee, Awin, Amazon Creators API, feeds RSS). Zero
                 dependência de grupos de terceiros e escalável pra dezenas de nichos.
               </p>
               <div className="mt-3 flex flex-wrap items-center gap-2 text-[11px] font-semibold text-tinta">
@@ -1438,13 +1429,13 @@ export default function FontesPage() {
         </div>
 
         {/* ABA 1: FONTES GRATUITAS BR */}
-        {abaBiblioteca === "gratuitas" && (
+        {abaBiblioteca === "gratuitas" && FONTES_GRATUITAS_BR.some((f) => f.nicho !== "geral") && (
           <div
             role="group"
             aria-label="Filtrar fontes por nicho"
             className="-mx-1 flex gap-1.5 overflow-x-auto px-1 pb-1"
           >
-            {[{ id: "todos", nome: "Todos" }, { id: "geral", nome: "Gerais" }, ...NICHOS].map((n) => {
+            {[{ id: "todos", nome: "Todos" }, { id: "geral", nome: "Gerais" }, ...NICHOS.filter((n) => n.fontes.length > 0)].map((n) => {
               const ativo = nichoCatalogo === n.id;
               const qtd =
                 n.id === "todos"

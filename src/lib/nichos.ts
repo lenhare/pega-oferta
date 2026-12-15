@@ -14,11 +14,6 @@ export interface Nicho {
   fontes: FonteNicho[];
 }
 
-const promobit = (slug: string, nome: string): FonteNicho => ({
-  nome: `Promobit · ${nome}`,
-  url: `https://www.promobit.com.br/promocoes/${slug}/`,
-});
-
 export const NICHOS: Nicho[] = [
   {
     id: "tech",
@@ -31,7 +26,7 @@ export const NICHOS: Nicho[] = [
       "filtro de linha", "alexa", "echo dot", "projetor", "camera", "drone", "pendrive", "cartao de memoria",
       "water cooler", "gabinete", "fonte atx", "nobreak", "airpods", "jbl",
     ],
-    fontes: [promobit("informatica", "Informática"), promobit("eletronicos-audio-e-video", "Eletrônicos, Áudio e Vídeo")],
+    fontes: [],
   },
   {
     id: "celulares",
@@ -40,7 +35,7 @@ export const NICHOS: Nicho[] = [
       "celular", "smartphone", "iphone", "galaxy", "motorola", "moto g", "xiaomi", "redmi", "poco!",
       "realme", "capinha", "capa para celular", "pelicula",
     ],
-    fontes: [promobit("smartphones-tablets-e-telefones", "Celulares e Tablets")],
+    fontes: [],
   },
   {
     id: "games",
@@ -49,7 +44,7 @@ export const NICHOS: Nicho[] = [
       "game", "playstation", "ps4!", "ps5!", "xbox", "nintendo", "switch!", "console", "dualsense",
       "controle sem fio", "joystick", "steam", "jogo!", "jogos!",
     ],
-    fontes: [promobit("games", "Games e Consoles")],
+    fontes: [],
   },
   {
     id: "casa",
@@ -62,13 +57,7 @@ export const NICHOS: Nicho[] = [
       "mesa!", "tapete", "cortina", "luminaria", "faqueiro", "talheres", "pote", "garrafa termica", "chaleira",
       "sanduicheira", "mixer", "purificador", "ferro de passar",
     ],
-    fontes: [
-      promobit("eletrodomesticos", "Eletrodomésticos"),
-      promobit("eletroportateis", "Eletroportáteis"),
-      promobit("utensilios-domesticos", "Utensílios Domésticos"),
-      promobit("cama-mesa-e-banho", "Cama, Mesa e Banho"),
-      promobit("moveis-e-decoracao", "Móveis e Decoração"),
-    ],
+    fontes: [],
   },
   {
     id: "beleza",
@@ -79,7 +68,7 @@ export const NICHOS: Nicho[] = [
       "chapinha", "prancha", "escova rotativa", "barbeador", "aparador", "desodorante", "sabonete",
       "escova de dente", "creme dental", "boticario", "natura", "loreal", "nivea",
     ],
-    fontes: [promobit("perfumes-e-beleza", "Perfumes e Beleza"), promobit("saude-e-higiene", "Saúde e Higiene")],
+    fontes: [],
   },
   {
     id: "moda",
@@ -90,11 +79,7 @@ export const NICHOS: Nicho[] = [
       "casaco", "cueca", "calcinha", "sutia", "meia!", "meias!", "lingerie", "oculos", "bone!", "pijama",
       "nike", "adidas", "puma", "olympikus", "havaianas",
     ],
-    fontes: [
-      promobit("moda-e-calcados-femininos", "Moda Feminina"),
-      promobit("moda-e-calcados-masculinos", "Moda Masculina"),
-      promobit("relogios-e-joias", "Relógios e Joias"),
-    ],
+    fontes: [],
   },
   {
     id: "fitness",
@@ -105,7 +90,7 @@ export const NICHOS: Nicho[] = [
       "yoga", "bicicleta", "bike!", "corrida", "esteira eletrica", "squeeze", "growth", "max titanium",
       "integralmedica",
     ],
-    fontes: [promobit("suplementos-e-fitness", "Suplementos e Fitness"), promobit("esporte-e-lazer", "Esporte e Lazer")],
+    fontes: [],
   },
   {
     id: "bebes",
@@ -115,7 +100,7 @@ export const NICHOS: Nicho[] = [
       "hot wheels", "carrinho de bebe", "mamadeira", "chupeta", "lenco umedecido", "berco", "cadeirinha",
       "fisher-price", "mega bloks",
     ],
-    fontes: [promobit("bebes-e-criancas", "Bebês e Crianças")],
+    fontes: [],
   },
   {
     id: "brinquedos",
@@ -127,7 +112,7 @@ export const NICHOS: Nicho[] = [
       "triciclo", "fisher-price", "mega bloks", "hasbro", "mattel", "monopoly", "uno!", "cubo magico",
       "dinossauro", "action figure", "miniatura", "kit de montar", "blocos de montar", "casinha de boneca",
     ],
-    fontes: [promobit("brinquedos-e-hobbies", "Brinquedos e Hobbies")],
+    fontes: [],
   },
   {
     id: "pet",
@@ -136,7 +121,7 @@ export const NICHOS: Nicho[] = [
       "pet!", "pets!", "cachorro", "cao!", "caes!", "gato!", "gatos!", "racao", "areia sanitaria", "coleira",
       "peitoral", "petisco", "arranhador", "comedouro", "golden", "premier pet", "pedigree", "whiskas",
     ],
-    fontes: [promobit("petshop", "Pet Shop")],
+    fontes: [],
   },
   {
     id: "mercado",
@@ -146,7 +131,7 @@ export const NICHOS: Nicho[] = [
       "refrigerante", "leite", "arroz", "feijao", "azeite", "acucar", "sabao", "lava roupas", "detergente",
       "papel higienico", "amaciante", "nescau", "nescafe", "oreo", "heineken",
     ],
-    fontes: [promobit("supermercado-e-delivery", "Supermercado"), promobit("bebidas", "Bebidas")],
+    fontes: [],
   },
   {
     id: "ferramentas",
@@ -156,25 +141,25 @@ export const NICHOS: Nicho[] = [
       "lavadora de alta pressao", "wap", "torneira", "chuveiro", "jardim", "mangueira", "bosch", "makita",
       "dewalt", "black+decker", "tramontina",
     ],
-    fontes: [promobit("ferramentas-e-jardim", "Ferramentas e Jardim"), promobit("casa-e-construcao", "Casa e Construção")],
+    fontes: [],
   },
   {
     id: "auto",
     nome: "Carro & Moto",
     palavras: ["pneu", "carro", "moto!", "automotivo", "oleo de motor", "capacete", "som automotivo", "calibrador", "aspirador automotivo"],
-    fontes: [promobit("pecas-e-acessorios-para-automoveis", "Carro e Moto")],
+    fontes: [],
   },
   {
     id: "livros",
     nome: "Livros",
     palavras: ["livro", "ebook", "e-book", "box!", "hq!", "manga!", "colecao"],
-    fontes: [promobit("livros-ebooks-e-ereaders", "Livros e eBooks")],
+    fontes: [],
   },
   {
     id: "viagem",
     nome: "Viagem",
     palavras: ["passagem", "passagens", "hotel", "hospedagem", "viagem", "mala de viagem", "pacote", "voo!", "voos!", "milhas"],
-    fontes: [promobit("viagem", "Viagem")],
+    fontes: [],
   },
 ];
 
