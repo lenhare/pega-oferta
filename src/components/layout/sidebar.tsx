@@ -32,6 +32,8 @@ import {
   Share2,
   UserCog,
   CalendarClock,
+  Flame,
+  Gamepad2,
   Image as ImageIcon,
   ShieldCheck,
   X,
@@ -53,6 +55,7 @@ interface SidebarProps {
   nomeOperacao?: string;
   desejosMatch?: number;
   monitoresAtingidos?: number;
+  jogosPendentes?: number;
   arrobaMarca?: string;
   logoUrl?: string;
 }
@@ -311,6 +314,7 @@ export function Sidebar({
   nomeOperacao = "Pega Oferta",
   desejosMatch = 0,
   monitoresAtingidos = 0,
+  jogosPendentes = 0,
   arrobaMarca = "@pegaoferta",
   logoUrl = "",
 }: SidebarProps) {
@@ -436,6 +440,28 @@ export function Sidebar({
           corFg: "var(--sec-monitor-fg)",
           conta: monitoresAtingidos,
           pendencia: true,
+        },
+      ],
+    },
+    {
+      nome: "Match de Jogos",
+      itens: [
+        {
+          href: "/tinder-jogos",
+          label: "Gerenciar Jogos",
+          icon: Flame,
+          corBg: "rgba(244, 63, 94, 0.14)",
+          corFg: "#e11d48",
+          conta: jogosPendentes,
+          pendencia: true,
+        },
+        {
+          href: "/jogos",
+          label: "Página Match de Jogos",
+          icon: Gamepad2,
+          corBg: "rgba(245, 158, 11, 0.15)",
+          corFg: "#d97706",
+          externo: true,
         },
       ],
     },

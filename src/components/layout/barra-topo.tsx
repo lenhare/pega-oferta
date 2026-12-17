@@ -20,6 +20,7 @@ const TELAS: Array<[string, string]> = [
   ["/cupons", "Radar de Cupons"],
   ["/crm", "Pedidos VIP"],
   ["/monitor", "Monitor de Preço"],
+  ["/tinder-jogos", "Match de Jogos"],
   ["/conexoes", "Conexões"],
   ["/marcas", "Contas de Afiliado"],
   ["/vitrine", "Vitrine Pública"],

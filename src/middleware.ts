@@ -16,6 +16,8 @@ export const config = {
 const ROTAS_PUBLICAS: Array<{ metodos: string[]; rota: RegExp }> = [
   { metodos: ["GET", "POST"], rota: /^\/api\/auth\/?$/ },
   { metodos: ["POST"], rota: /^\/api\/cupons\/[^/]+\/reportar\/?$/ },
+  { metodos: ["GET", "POST"], rota: /^\/api\/jogos\/publico\/?$/ },
+  { metodos: ["POST"], rota: /^\/api\/jogos\/interacao\/?$/ },
 ];
 
 const METODOS_SEGUROS = new Set(["GET", "HEAD", "OPTIONS"]);
