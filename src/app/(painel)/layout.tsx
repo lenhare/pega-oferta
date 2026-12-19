@@ -10,6 +10,7 @@ import { getDbV4 } from "@/lib/db-v4";
 import { estaInstalado, usuarioAtual } from "@/lib/auth";
 import { termosAceitos } from "@/lib/termos";
 import { cabecalhosWhatsapp } from "@/lib/segredo-interno";
+import { obterVersaoGit } from "@/lib/versao-git";
 
 export const dynamic = "force-dynamic";
 
@@ -113,6 +114,7 @@ export default async function PainelLayout({
   };
 
   const alertasIntegracoes = listarAlertasIntegracoes();
+  const versaoSistema = obterVersaoGit();
 
   return (
     <div className="min-h-[100svh]">
@@ -127,6 +129,7 @@ export default async function PainelLayout({
         monitoresAtingidos={monitoresAtingidos}
         arrobaMarca={config.arroba_marca}
         logoUrl={config.logo_data_url}
+        versaoSistema={versaoSistema}
       />
       <div className="conteudo-painel">
         <main className="pagina-entra mx-auto w-full max-w-[1200px] px-4 pb-20 pt-5 sm:px-10 sm:pt-7">

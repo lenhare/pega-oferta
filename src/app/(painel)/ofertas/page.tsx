@@ -567,7 +567,10 @@ export default function OfertasPage() {
                 <button
                   type="button"
                   disabled={pagAtual <= 1}
-                  onClick={() => setPagina((p) => Math.max(1, p - 1))}
+                  onClick={() => {
+                    setPagina((p) => Math.max(1, p - 1));
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
                   className="rounded-[8px] border border-linha px-3 py-1.5 font-semibold text-tinta disabled:opacity-40 hover:bg-fundo"
                 >
                   Anterior
@@ -575,7 +578,10 @@ export default function OfertasPage() {
                 <button
                   type="button"
                   disabled={pagAtual >= totalPaginas}
-                  onClick={() => setPagina((p) => Math.min(totalPaginas, p + 1))}
+                  onClick={() => {
+                    setPagina((p) => Math.min(totalPaginas, p + 1));
+                    window.scrollTo({ top: 0, behavior: "smooth" });
+                  }}
                   className="rounded-[8px] border border-linha px-3 py-1.5 font-semibold text-tinta disabled:opacity-40 hover:bg-fundo"
                 >
                   Próxima

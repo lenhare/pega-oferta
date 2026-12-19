@@ -56,6 +56,7 @@ interface SidebarProps {
   monitoresAtingidos?: number;
   arrobaMarca?: string;
   logoUrl?: string;
+  versaoSistema?: string;
 }
 
 
@@ -314,6 +315,7 @@ export function Sidebar({
   monitoresAtingidos = 0,
   arrobaMarca = "@pegaoferta",
   logoUrl = "",
+  versaoSistema = "v4.0",
 }: SidebarProps) {
   const pathname = usePathname();
   const [abertoMobile, setAbertoMobile] = useState(false);
@@ -480,13 +482,6 @@ export function Sidebar({
           externo: true,
         },
         {
-          href: "/pedagio",
-          label: "Pedágio",
-          icon: Ticket,
-          corBg: "var(--sec-ajustes-bg)",
-          corFg: "var(--sec-ajustes-fg)",
-        },
-        {
           href: "/conta",
           label: "Conta",
           icon: UserCog,
@@ -641,9 +636,9 @@ export function Sidebar({
         {mini ? null : (
           <>
             <span className="text-[10.5px] font-bold uppercase tracking-[0.08em] text-tinta-3">
-              Projeto aberto
+              Pega Oferta
             </span>
-            <span className="num text-[11px] text-tinta-3">v4.0 · MIT</span>
+            <span className="num text-[11px] text-tinta-3">{versaoSistema}</span>
           </>
         )}
       </div>
