@@ -3,12 +3,15 @@ import { autenticarApiV1 } from "@/lib/api-tokens";
 import { getDb, type Marca } from "@/lib/db";
 import { converterLinkAfiliado, desencurtarUrl } from "@/lib/afiliado";
 import { finalizarLinkAfiliado } from "@/lib/shopee-api";
+import { resolverMultitagParaMarca } from "@/lib/multitag-db";
+import { ehContextoMultitag } from "@/lib/multitag-utils";
+import { rastreioDoDestino } from "@/lib/rastreio";
 
 export const dynamic = "force-dynamic";
 
 /**
  * Converte uma URL de produto em link de afiliado usando as tags, cookies e APIs
- * configuradas no painel pega-oferta.
+ * configuradas no painel pega-oferta, com suporte a Multitag por contexto e destino.
  */
 export async function POST(req: Request) {
   if (!autenticarApiV1(req).ok) {
@@ -21,6 +24,8 @@ export async function POST(req: Request) {
   const body = (await req.json().catch(() => ({}))) as {
     url?: string;
     marca_id?: string;
+    contexto?: string;
+    destino_jid?: string;
   };
 
   const urlRaw = (body.url || "").trim();
@@ -39,9 +44,24 @@ export async function POST(req: Request) {
     return NextResponse.json({ erro: "Marca nao encontrada." }, { status: 404 });
   }
 
+  const contexto = ehContextoMultitag(body.contexto) ? body.contexto : "conversao";
+  const destino = body.destino_jid?.trim()
+    ? rastreioDoDestino(body.destino_jid.trim(), body.destino_jid.trim())
+    : null;
+  const { marcaEfetiva, tags, opcoesFinalizar } = resolverMultitagParaMarca(
+    marca,
+    contexto,
+    destino
+  );
+
   try {
     const expandida = await desencurtarUrl(urlRaw, { marcaId: marca.id });
-    const conv = await finalizarLinkAfiliado(converterLinkAfiliado(expandida, marca), expandida, marca.id);
+    const conv = await finalizarLinkAfiliado(
+      converterLinkAfiliado(expandida, marcaEfetiva),
+      expandida,
+      marca.id,
+      opcoesFinalizar
+    );
 
     return NextResponse.json({
       ok: true,
@@ -49,6 +69,8 @@ export async function POST(req: Request) {
       url_afiliado: conv.urlAfiliado || expandida,
       loja: conv.loja,
       convertido: conv.convertido,
+      contexto,
+      tags_aplicadas: tags.origem,
     });
   } catch (e) {
     return NextResponse.json(

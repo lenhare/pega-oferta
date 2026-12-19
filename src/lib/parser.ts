@@ -12,6 +12,8 @@ import {
 import type { Marca } from "./db";
 import { extrairMetadadosUrl } from "./scraper-og";
 import { finalizarLinkAfiliado } from "./shopee-api";
+import { resolverMultitagParaMarca } from "./multitag-db";
+import type { ContextoMultitag } from "./multitag-utils";
 import { extrairPrecos } from "./preco";
 
 export { extrairPrecos };
@@ -291,7 +293,8 @@ export function formatarMensagemOferta(
 
 export async function parsearTextoOferta(
   textoBruto: string,
-  marca: Marca
+  marca: Marca,
+  contexto: ContextoMultitag = "conversao"
 ): Promise<OfertaParseada> {
   const { encontrada: urlEncontrada, expandida: urlExpandida } = await urlDaLojaNaMensagem(textoBruto, marca.id);
   const meta = urlExpandida
@@ -318,8 +321,14 @@ export async function parsearTextoOferta(
       ? (limparTituloOferta(meta.tituloPagina) || meta.tituloPagina).slice(0, 140)
       : tituloExtraido;
 
+  const { marcaEfetiva, opcoesFinalizar } = resolverMultitagParaMarca(marca, contexto);
   const conv = urlExpandida
-    ? await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida, marca.id)
+    ? await finalizarLinkAfiliado(
+        converterLinkAfiliado(urlExpandida, marcaEfetiva),
+        urlExpandida,
+        marca.id,
+        opcoesFinalizar
+      )
     : { urlAfiliado: "", loja: "outra" as LojaDetectada, convertido: false };
 
   const hashDedup = extrairHashDedup(urlExpandida || titulo, titulo);

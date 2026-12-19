@@ -33,6 +33,7 @@ import {
   type ShopeeNodeRaw,
 } from "./coletor-parsers";
 import { consultaShopee, credenciaisShopee, finalizarLinkAfiliado } from "./shopee-api";
+import { resolverMultitagParaMarca } from "./multitag-db";
 import { ehFonteDeTerceiro, fontesTerceirosLiberadas } from "./termos";
 import { canalTelegramDaUrl, lerPostsDaPrevia, urlPreviaTelegram } from "./telegram-publico";
 
@@ -284,7 +285,13 @@ export async function linkDaLojaComTag(destino: string, marca: Marca): Promise<L
   if (!ehLojaOficial(loja)) return null;
   // Link curto da Shopee que nao abriu ate o produto: e o link do agregador (comissao dele). Descarta.
   if (linkCurtoShopee(final)) return null;
-  const conv = await finalizarLinkAfiliado(converterLinkAfiliado(final, marca), final, marca.id);
+  const { marcaEfetiva, opcoesFinalizar } = resolverMultitagParaMarca(marca, "coletor");
+  const conv = await finalizarLinkAfiliado(
+    converterLinkAfiliado(final, marcaEfetiva),
+    final,
+    marca.id,
+    opcoesFinalizar
+  );
   return { urlLoja: final, urlAfiliado: conv.urlAfiliado, loja: conv.loja };
 }
 
@@ -892,10 +899,12 @@ async function coletarAmazonCreatorsApi(fonte: Fonte, marca: Marca): Promise<Res
 
     const liberar = reservarDedup(hashDedup, titulo);
     try {
+      const { marcaEfetiva, opcoesFinalizar } = resolverMultitagParaMarca(marca, "coletor");
       const conv = await finalizarLinkAfiliado(
-        converterLinkAfiliado(it.detailPageURL || urlOriginal, marca),
+        converterLinkAfiliado(it.detailPageURL || urlOriginal, marcaEfetiva),
         urlOriginal,
-        marca.id
+        marca.id,
+        opcoesFinalizar
       );
       insertStmt.run(
         gerarId("ofr"),
@@ -1134,7 +1143,7 @@ async function coletarTelegramPublico(fonte: Fonte, marca: Marca, canal: string)
     `);
 
     for (const post of novos) {
-      const oferta = await parsearTextoOferta(post.texto, marca);
+      const oferta = await parsearTextoOferta(post.texto, marca, "clonagem");
       // Recado, enquete, sorteio: sem preco, sem cupom e sem link direto de produto nao e oferta
       if (oferta.preco <= 0 && !oferta.cupom && !ehPaginaDeProduto(oferta.url_original)) {
         res.filtradas++;
@@ -1333,7 +1342,13 @@ async function executarColetaFonte(fonte: Fonte): Promise<ResultadoColeta> {
       }
       const liberarRss = reservarDedup(hashDedup, titulo);
 
-      const conv = await finalizarLinkAfiliado(converterLinkAfiliado(urlExpandida, marca), urlExpandida, marca.id);
+      const { marcaEfetiva, opcoesFinalizar } = resolverMultitagParaMarca(marca, "coletor");
+      const conv = await finalizarLinkAfiliado(
+        converterLinkAfiliado(urlExpandida, marcaEfetiva),
+        urlExpandida,
+        marca.id,
+        opcoesFinalizar
+      );
       // So link oficial de loja (Amazon, Mercado Livre, Shopee, AliExpress ou Awin convertido)
       if (!ehLojaOficial(conv.loja) && !(conv.loja === "awin" && conv.convertido)) {
         res.filtradas++;

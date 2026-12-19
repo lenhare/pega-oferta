@@ -1,5 +1,6 @@
 import { NextResponse } from "next/server";
 import { getDb, type Oferta } from "@/lib/db";
+import { linkDoDestino } from "@/lib/rastreio";
 
 export async function GET(
   req: Request,
@@ -16,5 +17,6 @@ export async function GET(
   }
 
   db.prepare("UPDATE ofertas SET cliques = cliques + 1 WHERE id = ?").run(id);
-  return NextResponse.redirect(oferta.url_afiliado, { status: 302 });
+  const urlFinal = await linkDoDestino(oferta, "vitrine", "Vitrine Pública", "vitrine", "vitrine");
+  return NextResponse.redirect(urlFinal, { status: 302 });
 }

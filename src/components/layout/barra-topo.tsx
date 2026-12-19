@@ -22,6 +22,7 @@ const TELAS: Array<[string, string]> = [
   ["/monitor", "Monitor de Preço"],
   ["/conexoes", "Conexões"],
   ["/marcas", "Contas de Afiliado"],
+  ["/multitag", "Multitag por Fluxo"],
   ["/vitrine", "Vitrine Pública"],
   ["/pedagio", "Pedágio"],
   ["/conta", "Conta"],

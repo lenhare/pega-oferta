@@ -496,7 +496,7 @@ export async function sincronizarBotTelegram(opcoes?: { forcar?: boolean }): Pro
       if (!texto) continue;
 
       res.lidas++;
-      const oferta = await parsearTextoOferta(texto, marca);
+      const oferta = await parsearTextoOferta(texto, marca, "clonagem");
       if (oferta.preco <= 0 && !oferta.cupom && !ehPaginaDeProduto(oferta.url_original)) {
         res.filtradas++;
         continue;

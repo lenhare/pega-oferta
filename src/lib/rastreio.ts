@@ -5,10 +5,23 @@
  * e sao ligadas ao canal pelo sub-ID.
  */
 import { getConfigOperacao, getDb, type Marca, type Oferta } from "./db";
+import { converterLinkAfiliado } from "./afiliado";
+import {
+  aliexpressApiAtiva,
+  amazonCookieAtivo,
+  mercadoLivreCookieAtivo,
+} from "./afiliado-config";
+import {
+  encurtarAliExpress,
+  encurtarAmazonSiteStripe,
+  encurtarMercadoLivre,
+} from "./afiliado-apis";
 import { consultaShopee, credenciaisShopee, gerarLinkCurtoShopee } from "./shopee-api";
 import { encurtarSeLigado } from "./link-proprio";
 import { fetchSeguro } from "./rede-segura";
 import { etiquetaDoLinkML, limparSubId, linkComRastreio, subIdDoDestino, tagAmazonValida, type RastreioCanal } from "./rastreio-link";
+import { obterPerfilMultitag } from "./multitag-db";
+import { limparTrackingAliExpress, resolverTagsEfetivas, type ContextoMultitag } from "./multitag-utils";
 
 let pronto = false;
 function db() {
@@ -21,6 +34,7 @@ function db() {
         ml_word TEXT NOT NULL DEFAULT '',
         ml_tool TEXT NOT NULL DEFAULT '',
         subid TEXT NOT NULL DEFAULT '',
+        aliexpress_tracking_id TEXT NOT NULL DEFAULT '',
         atualizado_em TEXT NOT NULL
       );
       CREATE TABLE IF NOT EXISTS vendas (
@@ -36,6 +50,11 @@ function db() {
       );
       CREATE INDEX IF NOT EXISTS idx_vendas_data ON vendas(comprado_em);
     `);
+    try {
+      d.exec("ALTER TABLE rastreio_destinos ADD COLUMN aliexpress_tracking_id TEXT NOT NULL DEFAULT ''");
+    } catch {
+      /* coluna ja existe */
+    }
     pronto = true;
   }
   return d;
@@ -43,13 +62,14 @@ function db() {
 
 export interface RastreioDestino extends RastreioCanal {
   jid: string;
+  aliexpress_tracking_id: string;
   /** Sub-ID veio sozinho do nome (a pessoa nao trocou). */
   subid_automatico: boolean;
 }
 
 export function rastreioDoDestino(jid: string, nome: string): RastreioDestino {
   const r = db().prepare("SELECT * FROM rastreio_destinos WHERE jid = ?").get(jid) as
-    | { amazon_tag: string; ml_word: string; ml_tool: string; subid: string }
+    | { amazon_tag: string; ml_word: string; ml_tool: string; subid: string; aliexpress_tracking_id?: string }
     | undefined;
   const auto = subIdDoDestino(jid, nome);
   return {
@@ -58,6 +78,7 @@ export function rastreioDoDestino(jid: string, nome: string): RastreioDestino {
     ml_word: r?.ml_word || "",
     ml_tool: r?.ml_tool || "",
     subid: r?.subid || auto,
+    aliexpress_tracking_id: r?.aliexpress_tracking_id || "",
     subid_automatico: !r?.subid,
   };
 }
@@ -65,10 +86,16 @@ export function rastreioDoDestino(jid: string, nome: string): RastreioDestino {
 /** Guarda a identificacao do canal. Devolve o erro em vez de salvar algo que a loja nao aceita. */
 export function salvarRastreio(
   jid: string,
-  dados: { amazon_tag?: string; ml_link?: string; limpar_ml?: boolean; subid?: string }
+  dados: {
+    amazon_tag?: string;
+    ml_link?: string;
+    limpar_ml?: boolean;
+    subid?: string;
+    aliexpress_tracking_id?: string;
+  }
 ): string | null {
   const atual = db().prepare("SELECT * FROM rastreio_destinos WHERE jid = ?").get(jid) as
-    | { amazon_tag: string; ml_word: string; ml_tool: string; subid: string }
+    | { amazon_tag: string; ml_word: string; ml_tool: string; subid: string; aliexpress_tracking_id?: string }
     | undefined;
   const amazon = dados.amazon_tag !== undefined ? dados.amazon_tag.trim() : atual?.amazon_tag || "";
   if (amazon && !tagAmazonValida(amazon)) return "Tag da Amazon inválida. Ela termina em -20 (ex.: seunome-ig-20).";
@@ -80,13 +107,17 @@ export function salvarRastreio(
     ml = lido;
   }
   const subid = dados.subid !== undefined ? limparSubId(dados.subid) : atual?.subid || "";
+  const ali =
+    dados.aliexpress_tracking_id !== undefined
+      ? limparTrackingAliExpress(dados.aliexpress_tracking_id)
+      : atual?.aliexpress_tracking_id || "";
   db()
     .prepare(
-      `INSERT INTO rastreio_destinos (jid, amazon_tag, ml_word, ml_tool, subid, atualizado_em) VALUES (?, ?, ?, ?, ?, ?)
+      `INSERT INTO rastreio_destinos (jid, amazon_tag, ml_word, ml_tool, subid, aliexpress_tracking_id, atualizado_em) VALUES (?, ?, ?, ?, ?, ?, ?)
        ON CONFLICT(jid) DO UPDATE SET amazon_tag = excluded.amazon_tag, ml_word = excluded.ml_word, ml_tool = excluded.ml_tool,
-         subid = excluded.subid, atualizado_em = excluded.atualizado_em`
+         subid = excluded.subid, aliexpress_tracking_id = excluded.aliexpress_tracking_id, atualizado_em = excluded.atualizado_em`
     )
-    .run(jid, amazon, ml.word, ml.tool, subid, new Date().toISOString());
+    .run(jid, amazon, ml.word, ml.tool, subid, ali, new Date().toISOString());
   return null;
 }
 
@@ -110,32 +141,158 @@ async function produtoShopee(link: string): Promise<string> {
   return limpo;
 }
 
+const cacheLinkMultitag = new Map<string, string>();
+
+function salvarCacheMultitag(chave: string, valor: string) {
+  if (cacheLinkMultitag.size > 3000) cacheLinkMultitag.clear();
+  cacheLinkMultitag.set(chave, valor);
+}
+
 /**
- * Link da oferta para um destino. Qualquer falha devolve o link de sempre, que continua
- * creditando a sua conta (so perde a separacao por canal).
+ * Link da oferta para um destino (com suporte completo a Multitag: Destino > Contexto > Marca).
+ * Quando o destino ou contexto tem tag propria e o link salvo ja estava encurtado (amzn.to / meli.la /
+ * s.click.aliexpress.com), reaplica a tag sobre url_original e reencurta com cache em memoria.
+ * Qualquer falha devolve o link de sempre, que continua creditando a conta padrao.
  */
 export async function linkDoDestino(
-  oferta: Pick<Oferta, "id" | "url_afiliado" | "loja">,
+  oferta: Pick<Oferta, "id" | "url_afiliado" | "loja"> & {
+    url_original?: string | null;
+    marca_id?: string | null;
+  },
   jid: string,
   nome: string,
-  rede = ""
+  rede = "",
+  contexto?: ContextoMultitag | null
 ): Promise<string> {
   const url = oferta.url_afiliado;
   let daLoja = url;
   try {
     const r = rastreioDoDestino(jid, nome);
-    if (/(^|\.)shopee\.com\.br$/i.test(new URL(url).hostname) && credenciaisShopee() && r.subid) {
-      const produto = await produtoShopee(url);
-      const novo = await gerarLinkCurtoShopee(produto, credenciaisShopee(), ["pegaoferta", r.subid]);
-      daLoja = novo.ok ? novo.link : url;
-    } else {
-      daLoja = linkComRastreio(url, r);
+    const perfil = contexto ? obterPerfilMultitag(contexto) : null;
+    const tags = resolverTagsEfetivas({ contexto: perfil, destino: r });
+    const hostUrl = new URL(url).hostname.toLowerCase();
+    const urlBase = (oferta.url_original || "").trim();
+    const marcaId = oferta.marca_id || null;
+
+    // 1. Shopee: gera link curto com sub-ID resolvido (destino > contexto > auto)
+    if (/(^|\.)shopee\.com\.br$/i.test(hostUrl) && credenciaisShopee(marcaId) && tags.shopee_subid) {
+      const chave = `shp:${oferta.id}:${tags.shopee_subid}`;
+      const cached = cacheLinkMultitag.get(chave);
+      if (cached) {
+        daLoja = cached;
+      } else {
+        const produto = urlBase && /(^|\.)shopee\.com\.br$/i.test(new URL(urlBase).hostname)
+          ? urlBase
+          : await produtoShopee(url);
+        const novo = await gerarLinkCurtoShopee(produto, credenciaisShopee(marcaId), [
+          "pegaoferta",
+          tags.shopee_subid,
+        ]);
+        daLoja = novo.ok ? novo.link : url;
+        if (novo.ok) salvarCacheMultitag(chave, daLoja);
+      }
+    }
+    // 2. Amazon: troca em URL longa ou reconstroi a partir de url_original quando veio amzn.to
+    else if (
+      (oferta.loja === "amazon" || /(^|\.)(amazon\.[a-z.]+|amzn\.to)$/.test(hostUrl)) &&
+      tags.amazon_tag &&
+      (tags.origem.amazon === "destino" || tags.origem.amazon === "contexto")
+    ) {
+      if (/(^|\.)amazon\.[a-z.]+$/.test(hostUrl)) {
+        daLoja = linkComRastreio(url, { amazon_tag: tags.amazon_tag });
+      } else if (urlBase) {
+        const chave = `amz:${oferta.id}:${tags.amazon_tag}`;
+        const cached = cacheLinkMultitag.get(chave);
+        if (cached) {
+          daLoja = cached;
+        } else {
+          const convAmz = converterLinkAfiliado(urlBase, {
+            amazon_tag: tags.amazon_tag,
+            shopee_id: "",
+            mercadolivre_tag: "",
+            aliexpress_id: "",
+            awin_id: "",
+          });
+          if (convAmz.convertido) {
+            daLoja = convAmz.urlAfiliado;
+            if (amazonCookieAtivo(marcaId)) {
+              const curto = await encurtarAmazonSiteStripe(convAmz.urlAfiliado, marcaId);
+              if (curto.ok && curto.link) daLoja = curto.link;
+            }
+            salvarCacheMultitag(chave, daLoja);
+          }
+        }
+      }
+    }
+    // 3. Mercado Livre: troca em URL longa ou reconstroi a partir de url_original quando veio meli.la
+    else if (
+      (oferta.loja === "mercadolivre" || /(^|\.)(mercadoli[vb]re\.[a-z.]+|meli\.la)$/.test(hostUrl)) &&
+      tags.ml_word &&
+      tags.ml_tool &&
+      (tags.origem.mercadolivre === "destino" || tags.origem.mercadolivre === "contexto")
+    ) {
+      if (/(^|\.)mercadoli[vb]re\.[a-z.]+$/.test(hostUrl) && !/\/sec\//i.test(url)) {
+        daLoja = linkComRastreio(url, { ml_word: tags.ml_word, ml_tool: tags.ml_tool });
+      } else if (urlBase) {
+        const chave = `ml:${oferta.id}:${tags.ml_word}:${tags.ml_tool}`;
+        const cached = cacheLinkMultitag.get(chave);
+        if (cached) {
+          daLoja = cached;
+        } else {
+          const convMl = converterLinkAfiliado(urlBase, {
+            amazon_tag: "",
+            shopee_id: "",
+            mercadolivre_tag: `${tags.ml_word}|${tags.ml_tool}`,
+            aliexpress_id: "",
+            awin_id: "",
+          });
+          if (convMl.convertido) {
+            daLoja = convMl.urlAfiliado;
+            if (mercadoLivreCookieAtivo(marcaId)) {
+              const curto = await encurtarMercadoLivre(urlBase, tags.ml_word, marcaId);
+              if (curto.ok && curto.link && curto.link !== urlBase) daLoja = curto.link;
+            }
+            salvarCacheMultitag(chave, daLoja);
+          }
+        }
+      }
+    }
+    // 4. AliExpress: gera link com tracking_id especifico do destino/contexto
+    else if (
+      (oferta.loja === "aliexpress" || /(^|\.)aliexpress\.(com|us)$/.test(hostUrl)) &&
+      tags.aliexpress_tracking_id &&
+      (tags.origem.aliexpress === "destino" || tags.origem.aliexpress === "contexto") &&
+      urlBase &&
+      aliexpressApiAtiva(marcaId)
+    ) {
+      const chave = `ali:${oferta.id}:${tags.aliexpress_tracking_id}`;
+      const cached = cacheLinkMultitag.get(chave);
+      if (cached) {
+        daLoja = cached;
+      } else {
+        const rAli = await encurtarAliExpress(urlBase, marcaId, {
+          aliexpress_tracking_id: tags.aliexpress_tracking_id,
+        });
+        if (rAli.ok && rAli.link && rAli.link !== urlBase) {
+          daLoja = rAli.link;
+          salvarCacheMultitag(chave, daLoja);
+        }
+      }
+    }
+    // 5. Fallback / Awin clickref
+    else {
+      daLoja = linkComRastreio(url, {
+        amazon_tag: tags.amazon_tag,
+        ml_word: tags.ml_word,
+        ml_tool: tags.ml_tool,
+        subid: tags.awin_clickref || tags.shopee_subid,
+      });
     }
   } catch {
     daLoja = url;
   }
   // Story do Instagram nao tem link clicavel: quem clica vem pelo link na bio
-  if (rede === "instagram") return daLoja;
+  if (rede === "instagram" || rede === "vitrine") return daLoja;
   return encurtarSeLigado(oferta.id, jid, daLoja);
 }
 

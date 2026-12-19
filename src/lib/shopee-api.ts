@@ -20,6 +20,7 @@ import {
   parsearMapaAnunciantesAwin,
 } from "./awin-utils";
 import { getDb } from "./db";
+import type { OpcoesFinalizarMultitag } from "./multitag-db";
 
 /**
  * Shopee Affiliate Open API (Brasil) — suporta credenciais por marca (com fallback global).
@@ -147,7 +148,12 @@ export async function gerarLinkCurtoShopee(
  */
 export async function finalizarLinkAfiliado<
   T extends { urlAfiliado: string; loja: LojaDetectada; convertido: boolean },
->(conv: T, urlProduto: string, marcaId?: string | null): Promise<T> {
+>(
+  conv: T,
+  urlProduto: string,
+  marcaId?: string | null,
+  opcoes?: OpcoesFinalizarMultitag
+): Promise<T> {
   const credShp = conv.loja === "shopee" ? credenciaisShopee(marcaId) : null;
   if (conv.loja === "shopee" && credShp) {
     let limpa = urlProduto;
@@ -160,7 +166,7 @@ export async function finalizarLinkAfiliado<
     } catch {
       /* usa como veio */
     }
-    const r = await gerarLinkCurtoShopee(limpa, credShp);
+    const r = await gerarLinkCurtoShopee(limpa, credShp, opcoes?.shopeeSubIds);
     return r.ok ? { ...conv, urlAfiliado: r.link, convertido: true } : conv;
   }
 
@@ -199,7 +205,10 @@ export async function finalizarLinkAfiliado<
     } catch {
       /* usa como veio */
     }
-    const r = await encurtarAliExpress(limpa, marcaId);
+    const customAli = opcoes?.aliexpressTrackingId
+      ? { aliexpress_tracking_id: opcoes.aliexpressTrackingId }
+      : undefined;
+    const r = await encurtarAliExpress(limpa, marcaId, customAli);
     if (r.ok && r.link !== urlProduto) {
       return { ...conv, urlAfiliado: r.link, convertido: true };
     }
@@ -223,6 +232,7 @@ export async function finalizarLinkAfiliado<
         buscarAdvertiserIdAwin(urlProduto, mapa);
 
       if (encontrado) {
+        const clickref = opcoes?.awinClickref || "";
         if (cfg.awin_api_token) {
           const r = await encurtarAwin(
             encontrado.destinationUrl,
@@ -232,13 +242,33 @@ export async function finalizarLinkAfiliado<
             encontrado.advertiserId
           );
           if (r.ok) {
-            return { ...conv, loja: "awin" as LojaDetectada, urlAfiliado: r.link, convertido: true };
+            let linkFinal = r.link;
+            if (clickref && /awin1\.com/i.test(linkFinal)) {
+              try {
+                const u = new URL(linkFinal);
+                u.searchParams.set("clickref", clickref);
+                linkFinal = u.toString();
+              } catch {
+                /* mantem */
+              }
+            }
+            return { ...conv, loja: "awin" as LojaDetectada, urlAfiliado: linkFinal, convertido: true };
+          }
+        }
+        let deepLink = montarDeepLinkAwin(publisherId, encontrado.advertiserId, encontrado.destinationUrl);
+        if (clickref) {
+          try {
+            const u = new URL(deepLink);
+            u.searchParams.set("clickref", clickref);
+            deepLink = u.toString();
+          } catch {
+            /* mantem */
           }
         }
         return {
           ...conv,
           loja: "awin" as LojaDetectada,
-          urlAfiliado: montarDeepLinkAwin(publisherId, encontrado.advertiserId, encontrado.destinationUrl),
+          urlAfiliado: deepLink,
           convertido: true,
         };
       }

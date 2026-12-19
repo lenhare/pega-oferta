@@ -13,6 +13,7 @@ import {
   Radio,
   Layers,
   Plug,
+  Tags,
   Activity,
   Store,
   HeartHandshake,
@@ -455,6 +456,13 @@ export function Sidebar({
           icon: Layers,
           corBg: "var(--sec-ajustes-bg)",
           corFg: "var(--sec-ajustes-fg)",
+        },
+        {
+          href: "/multitag",
+          label: "Multitag por Fluxo",
+          icon: Tags,
+          corBg: "var(--sec-rastreio-bg)",
+          corFg: "var(--sec-rastreio-fg)",
         },
         {
           href: "/banner",
